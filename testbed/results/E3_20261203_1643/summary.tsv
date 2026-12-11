@@ -1,0 +1,2 @@
+test	cell	run	outcome	detail
+T1	ue_v3	1	SMC_REFUSED_BY_UE	aka plain;UE phase=1 scheme=C bytes=1113;ue_smc_rx;

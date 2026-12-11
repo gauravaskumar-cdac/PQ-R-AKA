@@ -1,0 +1,1 @@
+# phase=null n=3 rrc_complete_bytes=33 rrc_complete_to_auth_median=15.5 rrc_complete_to_auth_p95=15.5 auth_to_accept_median=56.555 auth_to_accept_p95=56.555 total_median=79.968 total_p95=79.968

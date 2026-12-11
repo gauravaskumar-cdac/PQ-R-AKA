@@ -1,0 +1,7 @@
+exec_macfail_branch	8.41 s	602112 KB	exec_macfail_branch (exists-trace): verified (8 steps)
+rollback_attack	9.73 s	704512 KB	rollback_attack (exists-trace): falsified - no trace found (56 steps)
+exec_bootstrap_then_success	45.21 s	1122304 KB	exec_bootstrap_then_success (exists-trace): verified (22 steps)
+sess_key_one_subscriber	118.69 s	1134592 KB	sess_key_one_subscriber (all-traces): verified (695 steps)
+sess_key_two_rounds	510.95 s	19714048 KB	NO RESULT (exit 143)
+no_pcs_within_epoch	1597.49 s	10971136 KB	NO RESULT (exit 143)
+sess_key_secrecy	1598.14 s	25870336 KB	NO RESULT (exit 143)

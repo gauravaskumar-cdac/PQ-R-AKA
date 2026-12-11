@@ -1,0 +1,5 @@
+sizeof slot=64 sub=272
+delta_max=10 window_bytes=640 commit_seed_us_median=24.0
+delta_max=50 window_bytes=3200 commit_seed_us_median=115.4
+delta_max=100 window_bytes=6400 commit_seed_us_median=230.9
+delta_max=200 window_bytes=12800 commit_seed_us_median=451.6

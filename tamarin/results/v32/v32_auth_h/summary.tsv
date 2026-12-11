@@ -1,0 +1,5 @@
+auth_UE_to_HN	751.44 s	30803968 KB	NO RESULT (exit 143)
+auth_SN_to_UE	1481.49 s	24477696 KB	NO RESULT (exit 143)
+key_agreement_UE_SN	5006.29 s	43966464 KB	NO RESULT (exit 143)
+auth_UE_to_HN_injective	5006.30 s	48660480 KB	NO RESULT (exit 143)
+ALL DONE Fri Dec  4 10:06:04 AM UTC 2026

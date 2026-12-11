@@ -1,0 +1,104 @@
+theory PQRAKA_unlink_session
+begin
+
+/* =====================================================================
+   Full-session unlinkability of PQ-R-AKA++ (observational equivalence, --diff).
+
+   World LEFT: the test UE is subscriber A.  World RIGHT: subscriber B.
+   The adversary first observes one complete steady-state session of A (the
+   reference), then interacts actively with the test UE's next session: Phase 2
+   (SUCI_ratchet), the HN's shielded challenge, the UL envelope, the HN's
+   outcome-independent reaction (R3) and the continuation. It can replay the
+   reference session's challenge to the test UE, drop, reorder and inject.
+
+     tamarin-prover --diff --prove unlink_session.spthy             K secret
+     tamarin-prover --diff --prove -DKLEAK unlink_session.spthy     K_A, K_B known
+
+   Chain values are fresh per position (the ratchet is one-way; the main model
+   proves chain secrecy). SQN is handled in pqraka_v3_sqn.spthy.
+   ===================================================================== */
+
+builtins: symmetric-encryption, hashing
+functions: f1/2, f2/2, verify/3, ok/0
+equations: verify(f1(k, r), k, r) = ok
+
+/* -DCLEARAUTN: the strawman's challenge (AUTN in clear next to RAND) */
+#ifdef CLEARAUTN
+macros: CHAL(k, m, R) = <R, f1(k, R)>, OPENCHAL(autn, m, R) = <R, autn>
+#else
+macros: CHAL(k, m, R) = <R, senc(<'chal', f1(k, R), h(<'ctx', m>)>, h(<'shCH', m>))>,
+        OPENCHAL(autn, m, R) = <R, senc(<'chal', autn, h(<'ctx', m>)>, h(<'shCH', m>))>
+#endif
+
+#ifdef KLEAK
+rule Setup:
+  [ Fr(~kA), Fr(~kB), Fr(~sA), Fr(~sB), Fr(~mA1), Fr(~mA2), Fr(~mB2) ]
+  --[ Setup() ]->
+  [ Ref_UE(~sA, ~kA, ~mA1), Ref_HN(~sA, ~kA, ~mA1),
+    Test_UE(diff(~sA, ~sB), diff(~kA, ~kB), diff(~mA2, ~mB2)),
+    Test_HN(diff(~sA, ~sB), diff(~kA, ~kB), diff(~mA2, ~mB2)),
+    Out(<~kA, ~kB>) ]
+#else
+rule Setup:
+  [ Fr(~kA), Fr(~kB), Fr(~sA), Fr(~sB), Fr(~mA1), Fr(~mA2), Fr(~mB2) ]
+  --[ Setup() ]->
+  [ Ref_UE(~sA, ~kA, ~mA1), Ref_HN(~sA, ~kA, ~mA1),
+    Test_UE(diff(~sA, ~sB), diff(~kA, ~kB), diff(~mA2, ~mB2)),
+    Test_HN(diff(~sA, ~sB), diff(~kA, ~kB), diff(~mA2, ~mB2)) ]
+#endif
+
+restriction setup_once: "All #i #j. Setup()@i & Setup()@j ==> #i = #j"
+
+/* ---------- the reference session of A, observed passively ---------- */
+rule Ref_Session:
+  [ Ref_UE(s, k, m), Ref_HN(s, k, m), Fr(~R) ]
+  --[ Ref() ]->
+  [ Out(<'suci', h(<'pid', m>), senc(s, h(<'enc', m>))>),
+    Out(<'chal', CHAL(k, m, ~R)>),
+    Out(<'resp', senc(<'v', ok, h(<'confUL', m, f2(k, ~R)>), h(<'ctx', m, ~R>)>, h(<'shUL', m, ~R>))>),
+    Out(<'cont', senc(<'0x00', h(<'conf', k, ~R, m>)>, h(<'shDL', m, ~R>))>) ]
+
+/* ---------- the test session ---------- */
+rule Test_SUCI:
+  [ Test_UE(s, k, m) ]
+  --[ TestSuci() ]->
+  [ Out(<'suci', h(<'pid', m>), senc(s, h(<'enc', m>))>), Test_UE_Wait(s, k, m) ]
+
+/* HN: resolves the test UE's SUCI and challenges it */
+rule Test_HN_Challenge:
+  [ Test_HN(s, k, m), In(<'suci', h(<'pid', m>), senc(s, h(<'enc', m>))>), Fr(~R) ]
+  --[ TestChal() ]->
+  [ Out(<'chal', CHAL(k, m, ~R)>),
+    Test_HN_Wait(s, k, m, ~R) ]
+
+/* UE: answers ANY challenge it can open with its chain key; the USIM verdict is
+   verify(autn, K, R) (ok only for a genuine MAC). A replayed reference challenge
+   of A cannot be opened by the test UE at all (different chain key). */
+rule Test_UE_Respond:
+  [ Test_UE_Wait(s, k, m), In(<'chal', OPENCHAL(autn, m, R)>) ]
+  --[ TestResp() ]->
+  [ Out(<'resp', senc(<'v', verify(autn, k, R), h(<'confUL', m, f2(k, R)>), h(<'ctx', m, R>)>,
+                      h(<'shUL', m, R>))>),
+    Test_UE_Done(s, k, m, R) ]
+
+/* HN reaction (R3): success -> continuation; otherwise a fresh challenge. The
+   re-challenge rule accepts any response (no inequality: restrictions over diff
+   terms give spurious distinguishers), an over-approximation of the HN. The only
+   outcome-dependent observable left is whether a continuation can follow, i.e. the
+   leakage L (success of the run). */
+rule Test_HN_Success:
+  [ Test_HN_Wait(s, k, m, R),
+    In(<'resp', senc(<'v', ok, h(<'confUL', m, f2(k, R)>), h(<'ctx', m, R>)>, h(<'shUL', m, R>))>) ]
+  --[ TestSuccess() ]->
+  [ Out(<'cont', senc(<'0x00', h(<'conf', k, R, m>)>, h(<'shDL', m, R>))>) ]
+
+rule Test_HN_Rechallenge:
+  [ Test_HN_Wait(s, k, m, R), In(<'resp', x>), Fr(~R2) ]
+  --[ TestRechal() ]->
+  [ Out(<'chal', CHAL(k, m, ~R2)>) ]
+
+
+lemma executable: exists-trace
+  "Ex #i #j. TestSuci()@i & TestSuccess()@j"
+
+end

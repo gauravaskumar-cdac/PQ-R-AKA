@@ -1,0 +1,5 @@
+[19:50:06] block ecies
+[19:53:44] ecies: challenges=30 identified=30 smc_mac_verified=30 accept_mac_verified=30 distinct_gutis_read=30
+[19:53:44] block pqraka
+[19:57:13] pqraka: challenges=30 identified=0 smc_mac_verified=0 accept_mac_verified=0 distinct_gutis_read=0
+[19:57:14] E1 DONE -> $HOME/PQAKA/results/testbed/E1v32_20261204_1950

@@ -1,0 +1,4 @@
+run,phase,accepted,suci_bytes,rrc_complete_bytes,ue_suci_us,access_to_rrc_complete,rrc_complete_to_auth,auth_to_accept,total
+run_001,pq1,1,1113,1142,1357.9,8.462,15.407,58.504,82.373
+run_002,pq1,1,1113,1142,1357.4,7.99,14.861,60.726,83.577
+run_003,pq1,1,1113,1142,1362.4,7.771,15.333,58.568,81.672

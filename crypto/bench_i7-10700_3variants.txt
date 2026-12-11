@@ -1,0 +1,25 @@
+iterations=5000   values in microseconds
+operation                                         median       p99      mean   wire
+--- variant PAPER
+ML-KEM-768 encaps (liboqs)                         11.20     13.27     11.51   1088 B ct
+ML-KEM-768 decaps (liboqs)                         12.62     14.41     12.72   
+Phase 1 UE: build SUCI_boot                        18.21     20.90     18.42   1114 B
+Phase 1 HN: decaps+AEAD+seed 50 slots             190.86    195.56    191.63   
+Phase 2 UE: ratchet + SUCI_ratchet                  7.69      8.25      7.72   41 B
+Phase 2 HN: lookup+AEAD+slide 1 slot                7.88      9.25      7.95   
+Phase 3 Shield round (UL+DL, both ends)            17.22     19.01     17.36   33 B / 49 B
+--- variant FIXED
+Phase 1 UE: build SUCI_boot                        20.16     22.64     20.26   1114 B
+Phase 1 HN: decaps+AEAD+seed 50 slots             192.22    199.65    193.14   
+Phase 2 UE: ratchet + SUCI_ratchet                  7.68      8.34      7.70   41 B
+Phase 2 HN: lookup+AEAD+slide 1 slot                7.88      8.67      7.94   
+Phase 3 Shield round (UL+DL, both ends)            17.28     19.04     17.39   33 B / 49 B
+--- variant PP (PQ-R-AKA++)
+Phase 1 UE: build SUCI_boot                        18.05     20.72     18.17   1113 B
+Phase 1 HN: decaps+AEAD+seed 50 slots             192.38    203.05    193.46   
+Phase 2 UE: ratchet + SUCI_ratchet                  7.68      8.43      7.78   41 B
+Phase 2 HN: lookup+AEAD+slide 1 slot                7.87      9.19      7.92   
+Phase 3 Shield round (UL+DL, both ends)            24.13     26.01     24.23   33 B / 49 B
+--- baseline: today's SUCI
+ECIES Profile A UE (X25519)                        70.43     78.38     71.15   48 B scheme output
+ECIES Profile A HN                                 35.91     38.48     36.10   

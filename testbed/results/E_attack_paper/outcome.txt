@@ -1,0 +1,11 @@
+variant=paper
+victim_1       UE phase=1 scheme=C bytes=1114 ACCEPTED
+victim_2       UE phase=2 scheme=D bytes=41 ACCEPTED
+attacker_1     UE phase=1 scheme=C bytes=1114 REJECTED/FAILED
+attacker_2     UE phase=1 scheme=C bytes=1114 REJECTED/FAILED
+attacker_3     UE phase=1 scheme=C bytes=1114 REJECTED/FAILED
+attacker_4     UE phase=1 scheme=C bytes=1114 REJECTED/FAILED
+attacker_5     UE phase=1 scheme=C bytes=1114 REJECTED/FAILED
+attacker_6     UE phase=1 scheme=C bytes=1114 REJECTED/FAILED
+victim_3       UE phase=2 scheme=D bytes=41 REJECTED/FAILED
+victim_4       UE phase=1 scheme=C bytes=1114 REJECTED/FAILED

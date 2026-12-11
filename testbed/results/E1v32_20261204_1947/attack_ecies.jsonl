@@ -1,0 +1,2 @@
+{"t": 1796393877.358573, "autn_len": 16, "rand": "343459dbc3306f04c13282a1d9ec116a", "identified": true, "db": "n=1000000 hits=1 first=554746 truth=554746 identified=1 time_s=0.3007 ns_per_key=300.7", "smc_mac_ok": true, "accept_mac_ok": true, "guti": "f200f110020040c0000696"}
+{"t": 1796393883.391176, "autn_len": 16, "rand": "d0618debb840def774d68cb4abea697b", "identified": true, "db": "n=1000000 hits=1 first=554746 truth=554746 identified=1 time_s=0.3001 ns_per_key=300.1", "smc_mac_ok": true, "accept_mac_ok": true, "guti": "f200f110020040c0000036"}

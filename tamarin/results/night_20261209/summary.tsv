@@ -1,0 +1,29 @@
+backward_secrecy	ONLYK	0	10s	  backward_secrecy (all-traces): verified (25 steps)
+backward_secrecy	ONLYST	251	3746s	
+backward_secrecy	ONLYSK	0	10s	  backward_secrecy (all-traces): verified (21 steps)
+backward_secrecy	ONLYKST	251	3562s	
+backward_secrecy	ONLYKSK	0	10s	  backward_secrecy (all-traces): verified (25 steps)
+backward_secrecy	ONLYSTSK	124	4501s	
+kseaf_fs	ONLYK	251	2534s	
+kseaf_fs	ONLYST	0	190s	  kseaf_fs (all-traces): verified (3480 steps)
+kseaf_fs	ONLYSK	0	190s	  kseaf_fs (all-traces): verified (3471 steps)
+kseaf_fs_hn	ONLYK	251	2525s	
+kseaf_fs_hn	ONLYST	0	34s	  kseaf_fs_hn (all-traces): verified (299 steps)
+kseaf_fs_hn	ONLYSK	0	34s	  kseaf_fs_hn (all-traces): verified (290 steps)
+auth_UE_to_HN	ONLYK	251	2387s	
+auth_UE_to_HN	ONLYST	0	156s	  auth_UE_to_HN (all-traces): verified (2404 steps)
+auth_UE_to_HN	ONLYSK	0	148s	  auth_UE_to_HN (all-traces): verified (2312 steps)
+sess_key_secrecy	ONLYK	251	1586s	
+sess_key_secrecy	ONLYST	0	121s	  sess_key_secrecy (all-traces): verified (490 steps)
+sess_key_secrecy	ONLYSK	0	124s	  sess_key_secrecy (all-traces): verified (628 steps)
+auth_UE_to_HN_injective	NOLEAK	124	4500s	
+auth_HN_to_UE_injective	NOLEAK	124	4501s	
+key_agreement_UE_SN	NOLEAK	124	4500s	
+no_double_advance_same_pid	NOLEAK	251	3525s	
+sess_key_two_rounds	EXEC	251	3839s	
+exec_ratchet_then_success	EXEC	251	3866s	
+auth_SN_to_UE	NOLEAK	0	171s	  auth_SN_to_UE (all-traces): verified (1682 steps)
+auth_SN_to_UE	ONLYK	0	173s	  auth_SN_to_UE (all-traces): verified (1760 steps)
+auth_SN_to_UE	ONLYST	124	4500s	
+ue_two_rounds	EXEC	251	1052s	
+ALLDONE

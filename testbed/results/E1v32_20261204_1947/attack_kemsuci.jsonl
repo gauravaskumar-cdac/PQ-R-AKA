@@ -1,0 +1,2 @@
+{"t": 1796393919.0427, "autn_len": 16, "rand": "225bb96d4fd1ffaa8804f636a57bee97", "identified": true, "db": "n=1000000 hits=1 first=554746 truth=554746 identified=1 time_s=0.3006 ns_per_key=300.6", "smc_mac_ok": false}
+{"t": 1796393927.645926, "autn_len": 16, "rand": "489bd720277ea5bd2eaf57218ab96ea5", "identified": true, "db": "n=1000000 hits=1 first=554746 truth=554746 identified=1 time_s=0.3002 ns_per_key=300.2", "smc_mac_ok": false}

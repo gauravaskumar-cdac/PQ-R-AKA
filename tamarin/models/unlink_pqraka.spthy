@@ -1,0 +1,149 @@
+theory Unlink_PQRAKA
+begin
+
+/* =====================================================================
+   Full-session unlinkability of PQ-R-AKA++ in the steady state (Phase 2 SUCI,
+   Shield envelope, R3), as observational equivalence (--diff).
+
+   World LEFT: the test UE is subscriber A. World RIGHT: subscriber B.
+   The adversary
+     - observes one complete session of A (the reference),
+     - may replay any reference message to the test UE,
+     - may submit any SUCI to the home network, which answers every SUCI it can
+       de-conceal with a challenge for that subscriber (SUCI replay),
+     - with -DKLEAK, knows the long-term keys K_A and K_B,
+     - with -DSKLEAK, knows the home network's SUCI private key,
+     - with -DHNFALLBACK / -DUEFALLBACK, sees a home network / UE that also runs
+       plain 5G-AKA (deployment next to legacy).
+   The SN-HN channel is secure and the SN honest (both outside this property).
+
+
+   Modelling of outcomes: a separate rule per outcome. Success and sync failure
+   fire only when the MAC verifies (pattern matching); the MAC-failure message may
+   be sent on any input in both worlds (over-approximation that adds only
+   world-independent behaviour). No restrictions over diff terms are used.
+   HN database: one record for A (reference) and one for the test subscriber,
+   diff(A, B). Each SUCI resolves only through its own subscriber's record: the
+   record slot is bound inside the SUCI plaintext (invisible and unmodifiable to
+   the adversary). Without this, in the left world the test SUCI could also resolve
+   through A's reference record, which has no mirror on the right: a spurious
+   distinguisher of diff-equivalence, not an attack.
+   SQN: the HN uses a fresh SQN per challenge; the UE's last accepted SQN is a
+   name, and a challenge carrying exactly that SQN is the stale (sync-failure) case.
+   KEMs are modelled as public-key encryption of a fresh secret.
+   ===================================================================== */
+
+builtins: asymmetric-encryption, symmetric-encryption, hashing
+functions: f1/2, f2/2, f5/2, f1s/2, f5s/2
+functions: verify/3, ok/0
+equations: verify(f1(k, r), k, r) = ok
+
+/* ---------------- setup: two subscribers, one home network ---------------- */
+#ifdef KLEAK
+rule Setup:
+  [ Fr(~kA), Fr(~kB), Fr(~sA), Fr(~sB), Fr(~skHN), Fr(~sqRef), Fr(~sqB), Fr(~mA1), Fr(~mA2), Fr(~mB2), Fr(~slR), Fr(~slT) ]
+  --[ Setup() ]->
+  [ !HNKey(~skHN), !HNSub(~slR, ~sA, ~kA), !HNSub(~slT, diff(~sA, ~sB), diff(~kA, ~kB)), !Slots(~slR, ~slT), Out(pk(~skHN)),
+    Ref(~sA, ~kA, ~sqRef, ~mA1), !RefChain(~sA, ~kA, ~mA1),
+    Test(diff(~sA, ~sB), diff(~kA, ~kB), diff(~sqRef, ~sqB), diff(~mA2, ~mB2)),
+    Setup_Rec(~sA, ~kA, ~sB, ~kB), Out(<~kA, ~kB>) ]
+#else
+rule Setup:
+  [ Fr(~kA), Fr(~kB), Fr(~sA), Fr(~sB), Fr(~skHN), Fr(~sqRef), Fr(~sqB), Fr(~mA1), Fr(~mA2), Fr(~mB2), Fr(~slR), Fr(~slT) ]
+  --[ Setup() ]->
+  [ !HNKey(~skHN), !HNSub(~slR, ~sA, ~kA), !HNSub(~slT, diff(~sA, ~sB), diff(~kA, ~kB)), !Slots(~slR, ~slT), Out(pk(~skHN)),
+    Ref(~sA, ~kA, ~sqRef, ~mA1), !RefChain(~sA, ~kA, ~mA1),
+    Test(diff(~sA, ~sB), diff(~kA, ~kB), diff(~sqRef, ~sqB), diff(~mA2, ~mB2)),
+    Setup_Rec(~sA, ~kA, ~sB, ~kB) ]
+#endif
+
+restriction setup_once: "All #i #j. Setup()@i & Setup()@j ==> #i = #j"
+
+/* -DSKLEAK: the HN's private (SUCI) key is stolen (operator breach); the
+   subscriber keys stay secret unless -DKLEAK. */
+#ifdef SKLEAK
+rule Leak_SKHN:
+  [ !HNKey(sk) ] --[ LeakSK() ]-> [ Out(sk) ]
+#endif
+
+/* ======================================================================= */
+/* ------------------------- PQ-R-AKA++ ------------------------- */
+macros: CHAL(k, m, R) = <R, senc(<'chal', f1(k, R), h(<'ctx', m>)>, h(<'shCH', m>))>,
+        OPENCHAL(autn, m, R) = <R, senc(<'chal', autn, h(<'ctx', m>)>, h(<'shCH', m>))>
+
+rule Ref_Session:
+  [ Ref(s, k, sq, m), !Slots(slR, slT), Fr(~R) ]
+  --[ RefDone() ]->
+  [ Out(<'suci', h(<'pid', m>), senc(s, h(<'enc', m>))>),
+    Out(<'chal', CHAL(k, m, ~R)>),
+    Out(<'resp', senc(<'v', ok, h(<'confUL', m, f2(k, ~R)>), h(<'ctx', m, ~R>)>, h(<'shUL', m, ~R>))>),
+    Out(<'cont', senc(<'0x00', h(<'conf', k, ~R, m>)>, h(<'shDL', m, ~R>))>) ]
+
+/* SUCI replay of the (consumed) reference SUCI: the echo path answers with a
+   challenge under the reference chain value (over-approximation of R6) */
+rule HN_Echo_Challenge:
+  [ !RefChain(s, k, m), In(<'suci', h(<'pid', m>), senc(s, h(<'enc', m>))>), Fr(~R) ]
+  --[ HNChal() ]->
+  [ Out(<'chal', CHAL(k, m, ~R)>) ]
+
+rule Test_SUCI:
+  [ Test(s, k, sq, m) ]
+  --[ TestSuci() ]->
+  [ Out(<'suci', h(<'pid', m>), senc(s, h(<'enc', m>))>), !TestUE(s, k, m), TestHN(s, k, m), !TestUEK(s, k) ]
+
+rule Test_HN_Challenge:
+  [ TestHN(s, k, m), In(<'suci', h(<'pid', m>), senc(s, h(<'enc', m>))>), Fr(~R) ]
+  --[ HNChal() ]->
+  [ Out(<'chal', CHAL(k, m, ~R)>), TestHNWait(s, k, m, ~R) ]
+
+rule Test_UE_Respond:
+  [ !TestUE(s, k, m), In(<'chal', OPENCHAL(autn, m, R)>) ]
+  --[ TestResp() ]->
+  [ Out(<'resp', senc(<'v', verify(autn, k, R), h(<'confUL', m, f2(k, R)>), h(<'ctx', m, R>)>,
+                      h(<'shUL', m, R>))>) ]
+
+rule Test_HN_Success:
+  [ TestHNWait(s, k, m, R),
+    In(<'resp', senc(<'v', ok, h(<'confUL', m, f2(k, R)>), h(<'ctx', m, R>)>, h(<'shUL', m, R>))>) ]
+  --[ TestSuccess() ]->
+  [ Out(<'cont', senc(<'0x00', h(<'conf', k, R, m>)>, h(<'shDL', m, R>))>) ]
+
+rule Test_HN_Rechallenge:
+  [ TestHNWait(s, k, m, R), In(<'resp', x>), Fr(~R2) ]
+  --[ TestRechal() ]->
+  [ Out(<'chal', CHAL(k, m, ~R2)>) ]
+
+
+/* ======================================================================= */
+/* Deployment with legacy 5G-AKA :
+   -DHNFALLBACK  the HN also runs plain 5G-AKA for a subscriber named in a
+                 null-scheme SUCI (or a legacy ECIES SUCI): anyone who knows a SUPI
+                 obtains a genuine plain challenge for it.
+   -DUEFALLBACK  the UE also answers a plain 5G-AKA challenge (AUTN in clear) as
+                 in 5G-AKA: RES on a valid MAC, sync failure on a stale SQN, MAC
+                 failure otherwise (the last over-approximated: on any input).
+   The adversary knows both SUPIs (it targets them). HN records are the same in
+   both worlds, so no record lookup needs a mirror. */
+#ifdef HNFALLBACK
+rule HN_Records_Legacy:
+  [ Setup_Rec(sA, kA, sB, kB) ] --> [ !LegacyRec(sA, kA), !LegacyRec(sB, kB), Out(<sA, sB>) ]
+rule HN_Plain_Challenge:
+  [ !LegacyRec(s, k), In(<'nullsuci', s>), Fr(~R), Fr(~sq) ]
+  --[ HNPlain() ]->
+  [ Out(<'plainchal', ~R, senc(~sq, f5(k, ~R)), f1(k, <~sq, ~R>)>) ]
+#endif
+#ifdef UEFALLBACK
+rule Test_UE_Plain_Success:
+  [ !TestUEK(s, k), In(<'plainchal', R, senc(x, f5(k, R)), f1(k, <x, R>)>) ]
+  --[ TestPlain() ]->
+  [ Out(<'plainres', f2(k, R)>) ]
+rule Test_UE_Plain_MacFail:
+  [ !TestUEK(s, k), In(<'plainchal', R, a, b>) ]
+  -->
+  [ Out('plain_mac_fail') ]
+#endif
+
+lemma executable: exists-trace
+  "Ex #i #j #k. RefDone()@i & TestSuci()@j & TestSuccess()@k"
+
+end

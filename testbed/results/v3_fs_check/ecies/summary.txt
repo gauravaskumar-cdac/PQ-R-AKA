@@ -1,0 +1,1 @@
+# phase=eciesA n=3 rrc_complete_bytes=73 rrc_complete_to_auth_median=14.343 rrc_complete_to_auth_p95=14.343 auth_to_accept_median=54.932 auth_to_accept_p95=54.932 total_median=77.432 total_p95=77.432 ue_suci_us_median=1657.7 ue_suci_us_p95=1657.7

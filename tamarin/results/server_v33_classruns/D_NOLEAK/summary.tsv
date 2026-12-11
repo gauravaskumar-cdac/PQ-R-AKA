@@ -1,0 +1,6 @@
+key_agreement_UE_SN	10202.31 s	31819776 KB	NO RESULT (exit 124, timeout)
+auth_UE_to_HN_injective	10202.40 s	36311040 KB	NO RESULT (exit 124, timeout)
+sess_key_two_rounds	10203.42 s	59762688 KB	NO RESULT (exit 124, timeout)
+auth_HN_to_UE_injective	10203.56 s	53579396 KB	NO RESULT (exit 124, timeout)
+no_double_advance_same_pid	10203.79 s	54190080 KB	NO RESULT (exit 124, timeout)
+ALL DONE Thu Dec 10 10:24:23 AM UTC 2026

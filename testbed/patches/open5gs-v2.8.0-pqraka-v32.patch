@@ -1,0 +1,1510 @@
+diff --git a/lib/nas/5gs/conv.c b/lib/nas/5gs/conv.c
+index 8208195..1e51faf 100644
+--- a/lib/nas/5gs/conv.c
++++ b/lib/nas/5gs/conv.c
+@@ -96,7 +96,11 @@ char *ogs_nas_5gs_suci_from_mobile_identity(
+         mobile_identity_suci->protection_scheme_id !=
+             OGS_PROTECTION_SCHEME_PROFILE_A &&
+         mobile_identity_suci->protection_scheme_id !=
+-            OGS_PROTECTION_SCHEME_PROFILE_B) {
++            OGS_PROTECTION_SCHEME_PROFILE_B &&
++        mobile_identity_suci->protection_scheme_id !=
++            0xC /* PQ-R-AKA SUCI_boot */ &&
++        mobile_identity_suci->protection_scheme_id !=
++            0xD /* PQ-R-AKA SUCI_ratchet */) {
+         ogs_error("Not supported Protection-Scheme-Id [%d]",
+             mobile_identity_suci->protection_scheme_id);
+         return NULL;
+diff --git a/lib/nas/common/types.h b/lib/nas/common/types.h
+index 1bb3138..19f617f 100644
+--- a/lib/nas/common/types.h
++++ b/lib/nas/common/types.h
+@@ -208,9 +208,11 @@ typedef struct ogs_nas_authentication_failure_parameter_s {
+ /* 9.9.3.2 Authentication parameter AUTN
+  * See subclause 10.5.3.1.1 in 3GPP TS 24.008 [13].
+  * M LV 17 */
++/* PQ-R-AKA++ (R4): the AUTN IE may carry the 60-byte shielded challenge */
++#define OGS_NAS_MAX_AUTN_PARAM_LEN 64
+ typedef struct ogs_nas_authentication_parameter_autn_s {
+     uint8_t length;
+-    uint8_t autn[OGS_AUTN_LEN];
++    uint8_t autn[OGS_NAS_MAX_AUTN_PARAM_LEN];
+ } ogs_nas_authentication_parameter_autn_t;
+ 
+ /* 9.9.3.3 Authentication parameter RAND
+@@ -239,9 +241,11 @@ ED7(uint8_t spare2:2;,
+ 
+ /* 9.9.3.4 Authentication response parameter
+  * M LV 5-17 */
++/* PQ-R-AKA++ (R2): the RES* IE may carry the 33-byte UL Shield envelope */
++#define OGS_NAS_MAX_RES_PARAM_LEN 64 /* PQ-R-AKA++ v3.2: 49 B envelope */
+ typedef struct ogs_nas_authentication_response_parameter_s {
+     uint8_t length;
+-    uint8_t res[OGS_MAX_RES_LEN];
++    uint8_t res[OGS_NAS_MAX_RES_PARAM_LEN];
+ } ogs_nas_authentication_response_parameter_t;
+ 
+ /* 9.9.3.6 Daylight saving time
+diff --git a/lib/sbi/conv.c b/lib/sbi/conv.c
+index 4e7942b..4fa66c4 100644
+--- a/lib/sbi/conv.c
++++ b/lib/sbi/conv.c
+@@ -19,6 +19,8 @@
+ 
+ #include "ogs-sbi.h"
+ #include "yuarel.h"
++#include <time.h>
++#include "pqraka-sidf.h"
+ 
+ static int parse_scheme_output(
+         char *_protection_scheme_id, char *_scheme_output,
+@@ -118,6 +120,18 @@ char *ogs_supi_from_suci(char *suci)
+                 if (protection_scheme_id == OGS_PROTECTION_SCHEME_NULL) {
+                     supi = ogs_msprintf("imsi-%s%s%s",
+                             array[2], array[3], array[7]);
++                    /* PQ-R-AKA++: a null-scheme registration runs plain 5G-AKA,
++                       except for PQ subscribers (v3.1 Shield-only) */
++                    if (ogs_pqraka_note_plain(supi) < 0) {
++                        ogs_free(supi);
++                        supi = NULL;
++                    }
++                } else if (protection_scheme_id ==
++                            OGS_PROTECTION_SCHEME_PQRAKA_BOOT ||
++                        protection_scheme_id ==
++                            OGS_PROTECTION_SCHEME_PQRAKA_RATCHET) {
++                    supi = ogs_pqraka_supi_from_scheme_output(
++                            protection_scheme_id, array[7]);
+                 } else if (protection_scheme_id ==
+                             OGS_PROTECTION_SCHEME_PROFILE_A ||
+                         protection_scheme_id ==
+@@ -134,6 +148,10 @@ char *ogs_supi_from_suci(char *suci)
+                     uint8_t ek[OGS_KEY_LEN];
+                     uint8_t icb[OGS_IVEC_LEN];
+                     uint8_t mk[OGS_SHA256_DIGEST_SIZE];
++                    struct timespec pq_t0, pq_t1; /* testbed timing */
++
++                    clock_gettime(CLOCK_MONOTONIC, &pq_t0);
++                    ogs_pqraka_trace("sidf_rx", NULL);
+ 
+                     if (home_network_pki_value <
+                             OGS_HOME_NETWORK_PKI_VALUE_MIN ||
+@@ -224,6 +242,18 @@ char *ogs_supi_from_suci(char *suci)
+                     if (plain_text.data)
+                         ogs_free(plain_text.data);
+                     ogs_free(plain_bcd);
++                    /* PQ-R-AKA++: an ECIES registration runs plain 5G-AKA,
++                       except for PQ subscribers (v3.1 Shield-only) */
++                    if (ogs_pqraka_note_plain(supi) < 0) {
++                        ogs_free(supi);
++                        supi = NULL;
++                        goto cleanup;
++                    }
++                    clock_gettime(CLOCK_MONOTONIC, &pq_t1);
++                    ogs_info("[PQRAKA] phase=A scheme=%d bytes=%d us=%.1f supi=%s",
++                            protection_scheme_id, (int)(strlen(array[7]) / 2),
++                            (pq_t1.tv_sec - pq_t0.tv_sec) * 1e6 +
++                            (pq_t1.tv_nsec - pq_t0.tv_nsec) / 1e3, supi);
+ cleanup:
+                     if (pubkey.data)
+                         ogs_free(pubkey.data);
+diff --git a/lib/sbi/meson.build b/lib/sbi/meson.build
+index 67a1bad..6153eb7 100644
+--- a/lib/sbi/meson.build
++++ b/lib/sbi/meson.build
+@@ -25,6 +25,7 @@ libsbi_sources = files('''
+     yuarel.c
+     types.c
+     conv.c
++    pqraka-sidf.c
+     timer.c
+     message.c
+ 
+@@ -53,6 +54,7 @@ libcrypto_dep = dependency('libcrypto', required : true)
+ libnghttp2_dep = dependency('libnghttp2', version: '>=1.18.1')
+ libmicrohttpd_dep = dependency('libmicrohttpd', version: '>=0.9.40')
+ libcurl_dep = dependency('libcurl', version: '>=7.52.1')
++libpqraka_dep = dependency('pqraka', required : true)
+ 
+ libsbi = library('ogssbi',
+     sources : libsbi_sources,
+@@ -67,7 +69,8 @@ libsbi = library('ogssbi',
+                     libcrypto_dep,
+                     libnghttp2_dep,
+                     libmicrohttpd_dep,
+-                    libcurl_dep],
++                    libcurl_dep,
++                    libpqraka_dep],
+     install_rpath : libdir,
+     install : true)
+ 
+@@ -82,4 +85,5 @@ libsbi_dep = declare_dependency(
+                     libcrypto_dep,
+                     libnghttp2_dep,
+                     libmicrohttpd_dep,
+-                    libcurl_dep])
++                    libcurl_dep,
++                    libpqraka_dep])
+diff --git a/lib/sbi/pqraka-sidf.c b/lib/sbi/pqraka-sidf.c
+new file mode 100644
+index 0000000..3fbc1dc
+--- /dev/null
++++ b/lib/sbi/pqraka-sidf.c
+@@ -0,0 +1,626 @@
++/*
++ * pqraka-sidf.c - PQ-R-AKA+ SUCI de-concealment for the Open5GS UDM/SIDF.
++ *
++ * Called from ogs_supi_from_suci() for protection schemes 0xC (SUCI_boot,
++ * Phase 1) and 0xD (SUCI_ratchet, Phase 2). State is per subscriber and kept
++ * in this (single-threaded) UDM process and mirrored to a state file after each
++ * change, standing in for the paper's linearizable store.
++ *
++ * Configuration file (default /etc/open5gs/pqraka.conf, override with the
++ * PQRAKA_CONF environment variable):
++ *     variant   = fixed          # or: paper
++ *     delta_max = 50
++ *     hn_sk     = /etc/open5gs/pqraka/hn.sk   # 2400-byte ML-KEM-768 secret key
++ *     state     = /var/lib/open5gs/pqraka.state
++ *     sub       = 001010000000001 <K: 32 hex (Milenage K, zero-extended) or 64 hex>
++ *
++ * Every resolution is logged as
++ *     [PQRAKA] phase=<1|2|echo> scheme=<C|D> bytes=<n> us=<t> supi=<imsi>
++ * which tools/parse_logs.py turns into the latency/bandwidth tables.
++ */
++
++#include "ogs-sbi.h"
++#include "pqraka-sidf.h"
++
++#include <pqraka.h>
++#include <openssl/evp.h>
++#include <time.h>
++#include <fcntl.h>
++#include <unistd.h>
++
++#define MAX_SUBS 2048
++#define RECENT 16
++/* v3.1: Open5GS resolves each SUCI twice per registration, within milliseconds */
++#define PQRAKA_DUP_WINDOW_US 5e6
++
++/* 5GC NFs may resolve one SUCI more than once (Open5GS UDM does so twice per
++ * registration), so resolution must be idempotent: an identical scheme output
++ * seen recently returns the same SUPI without touching the chain state. This is
++ * not a replay window for new attaches: only byte-identical SUCIs hit it. */
++static struct {
++    uint8_t digest[32];
++    char supi[40];
++    int valid;
++    double t; /* v3.1: when it was resolved */
++} recent[RECENT];
++
++/* PID -> subscriber index (open addressing, overwrite on collision). Stands in for
++ * the keyed lookup of the paper's linearizable store: O(1) per SUCI_ratchet instead
++ * of a scan over every subscriber's window. A stale or missing entry only costs the
++ * fallback scan, never correctness. */
++#define PIDX_BITS 20
++static struct { uint8_t pid[PQRAKA_PID_LEN]; int32_t sub; } pidx[1 << PIDX_BITS];
++
++static uint32_t pidx_slot(const uint8_t *pid)
++{
++    uint32_t h;
++    memcpy(&h, pid, sizeof(h)); /* PIDs are PRF outputs: uniform */
++    return h & ((1u << PIDX_BITS) - 1);
++}
++static int recent_next;
++
++static struct {
++    int loaded;
++    pqraka_cfg_t cfg;
++    uint8_t sk[PQRAKA_KEM_SK_LEN];
++    char state_path[256];
++    size_t n;
++    char imsi[MAX_SUBS][16];
++    pqraka_hn_sub_t sub[MAX_SUBS];
++    pqraka_hn_sub_t *ptr[MAX_SUBS];
++    /* Phase 3 (PP): the current registration used a PQ SUCI; challenge of round 0 */
++    int sess[MAX_SUBS];
++    uint8_t chal0[MAX_SUBS][32];
++} P;
++
++/* v3.2: every SUCI_boot is processed at most once. The SIDF keeps the SHA-256 of the
++ * KEM ciphertext of each bootstrap it accepted, persistently (<state>.boot), so a
++ * restart does not reopen old PREs. The set is only valid for one HN key pair: the
++ * file starts with SHA-256(sk_HN) and is discarded when the key is rotated (old
++ * ciphertexts no longer decapsulate). Bootstraps are rare (one per epoch), so the set
++ * stays small; lookup is a linear scan. */
++static struct {
++    uint8_t (*d)[32];
++    size_t n, cap;
++    char path[272];
++} BOOT;
++
++static int boot_seen(const uint8_t d[32])
++{
++    size_t i;
++    for (i = 0; i < BOOT.n; i++)
++        if (!memcmp(BOOT.d[i], d, 32)) return 1;
++    return 0;
++}
++
++static void boot_add(const uint8_t d[32])
++{
++    FILE *f;
++    if (BOOT.n == BOOT.cap) {
++        BOOT.cap = BOOT.cap ? 2 * BOOT.cap : 256;
++        BOOT.d = realloc(BOOT.d, BOOT.cap * 32);
++        ogs_assert(BOOT.d);
++    }
++    memcpy(BOOT.d[BOOT.n++], d, 32);
++    if (!BOOT.path[0]) return;
++    f = fopen(BOOT.path, "ab");
++    if (!f || fwrite(d, 1, 32, f) != 32 || fflush(f) || fsync(fileno(f)))
++        ogs_error("[PQRAKA] boot-set write failed");
++    if (f) fclose(f);
++}
++
++static void boot_load(void)
++{
++    uint8_t kd[32], hd[32], d[32];
++    unsigned int dl = 32;
++    FILE *f;
++    if (!P.state_path[0]) return;
++    ogs_snprintf(BOOT.path, sizeof(BOOT.path), "%s.boot", P.state_path);
++    EVP_Digest(P.sk, sizeof(P.sk), kd, &dl, EVP_sha256(), NULL);
++    f = fopen(BOOT.path, "rb");
++    if (f && fread(hd, 1, 32, f) == 32 && !memcmp(hd, kd, 32)) {
++        while (fread(d, 1, 32, f) == 32) {
++            if (BOOT.n == BOOT.cap) {
++                BOOT.cap = BOOT.cap ? 2 * BOOT.cap : 256;
++                BOOT.d = realloc(BOOT.d, BOOT.cap * 32);
++                ogs_assert(BOOT.d);
++            }
++            memcpy(BOOT.d[BOOT.n++], d, 32);
++        }
++        fclose(f);
++        ogs_info("[PQRAKA] boot-set loaded: %zu bootstraps", BOOT.n);
++        return;
++    }
++    if (f) fclose(f);
++    /* no file, or a different HN key: start a new set */
++    f = fopen(BOOT.path, "wb");
++    if (!f || fwrite(kd, 1, 32, f) != 32) ogs_error("[PQRAKA] boot-set init failed");
++    if (f) fclose(f);
++    ogs_info("[PQRAKA] boot-set new (HN key %02x%02x%02x%02x)", kd[0], kd[1], kd[2], kd[3]);
++}
++
++static double now_us(void)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return t.tv_sec * 1e6 + t.tv_nsec / 1e3;
++}
++
++static char *trim(char *s)
++{
++    char *e;
++    while (*s == ' ' || *s == '\t') s++;
++    e = s + strlen(s);
++    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' ||
++                e[-1] == '\r'))
++        *--e = 0;
++    return s;
++}
++
++/* State file: one fixed-size record per subscriber. A change rewrites only that
++ * subscriber's record (pwrite at its offset), standing in for a per-key update in
++ * the linearizable store; the whole file is written once when the SIDF starts. */
++static size_t rec_size(void)
++{
++    return 16 + sizeof(uint32_t) + PQRAKA_KEY_LEN + sizeof(uint64_t) + sizeof(int) +
++        sizeof(pqraka_cache_slot_t) * P.cfg.delta_max;
++}
++
++static void write_rec(int fd, size_t i)
++{
++    pqraka_hn_sub_t *s = &P.sub[i];
++    size_t n = rec_size(), o = 0;
++    uint8_t *b = ogs_calloc(1, n);
++    ogs_assert(b);
++    memcpy(b + o, P.imsi[i], 16); o += 16;
++    memcpy(b + o, &s->gen_udm, sizeof(s->gen_udm)); o += sizeof(s->gen_udm);
++    memcpy(b + o, s->msk, sizeof(s->msk)); o += sizeof(s->msk);
++    memcpy(b + o, &s->idx, sizeof(s->idx)); o += sizeof(s->idx);
++    memcpy(b + o, &s->has_msk, sizeof(s->has_msk)); o += sizeof(s->has_msk);
++    memcpy(b + o, s->fwd, sizeof(*s->fwd) * s->delta_max);
++    if (pwrite(fd, b, n, (off_t)(i * n)) != (ssize_t)n)
++        ogs_error("[PQRAKA] state write failed");
++    ogs_free(b);
++}
++
++static void save_state(void)
++{
++    char tmp[300];
++    int fd;
++    size_t i;
++
++    if (!P.state_path[0]) return;
++    ogs_snprintf(tmp, sizeof(tmp), "%s.tmp", P.state_path);
++    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
++    if (fd < 0) {
++        ogs_error("[PQRAKA] cannot write %s", tmp);
++        return;
++    }
++    for (i = 0; i < P.n; i++) write_rec(fd, i);
++    fsync(fd);
++    close(fd);
++    rename(tmp, P.state_path);
++}
++
++static void pidx_add_window(size_t i)
++{
++    pqraka_hn_sub_t *s = &P.sub[i];
++    unsigned j;
++    for (j = 0; j < s->delta_max; j++) {
++        uint32_t k;
++        if (!s->fwd[j].valid) continue;
++        k = pidx_slot(s->fwd[j].pid);
++        memcpy(pidx[k].pid, s->fwd[j].pid, PQRAKA_PID_LEN);
++        pidx[k].sub = (int32_t)i + 1;
++    }
++    if (s->echo_valid) {
++        uint32_t k = pidx_slot(s->echo_pid);
++        memcpy(pidx[k].pid, s->echo_pid, PQRAKA_PID_LEN);
++        pidx[k].sub = (int32_t)i + 1;
++    }
++}
++
++static void save_one(pqraka_hn_sub_t *m)
++{
++    if (m) pidx_add_window((size_t)(m - P.sub));
++    int fd;
++    if (!P.state_path[0] || !m) return;
++    fd = open(P.state_path, O_WRONLY);
++    if (fd < 0) { save_state(); return; }
++    write_rec(fd, (size_t)(m - P.sub));
++    fdatasync(fd);
++    close(fd);
++}
++
++static void load_state(void)
++{
++    FILE *f = P.state_path[0] ? fopen(P.state_path, "rb") : NULL;
++    char imsi[16];
++
++    if (!f) return;
++    while (fread(imsi, 1, 16, f) == 16) {
++        pqraka_hn_sub_t tmp;
++        pqraka_cache_slot_t *slots;
++        size_t i;
++
++        memset(&tmp, 0, sizeof(tmp));
++        if (fread(&tmp.gen_udm, sizeof(tmp.gen_udm), 1, f) != 1 ||
++            fread(tmp.msk, 1, sizeof(tmp.msk), f) != sizeof(tmp.msk) ||
++            fread(&tmp.idx, sizeof(tmp.idx), 1, f) != 1 ||
++            fread(&tmp.has_msk, sizeof(tmp.has_msk), 1, f) != 1)
++            break;
++        slots = ogs_calloc(P.cfg.delta_max, sizeof(*slots));
++        ogs_assert(slots);
++        if (fread(slots, sizeof(*slots), P.cfg.delta_max, f) !=
++                P.cfg.delta_max) {
++            ogs_free(slots);
++            break;
++        }
++        for (i = 0; i < P.n; i++) {
++            if (strncmp(P.imsi[i], imsi, 16)) continue;
++            P.sub[i].gen_udm = tmp.gen_udm;
++            memcpy(P.sub[i].msk, tmp.msk, sizeof(tmp.msk));
++            P.sub[i].idx = tmp.idx;
++            P.sub[i].has_msk = tmp.has_msk;
++            memcpy(P.sub[i].fwd, slots, sizeof(*slots) * P.cfg.delta_max);
++        }
++        ogs_free(slots);
++    }
++    fclose(f);
++}
++
++static int load_config(void)
++{
++    const char *path = getenv("PQRAKA_CONF");
++    char line[512], skpath[256] = "";
++    FILE *f;
++
++    if (P.loaded) return P.loaded > 0 ? OGS_OK : OGS_ERROR;
++    P.loaded = -1;
++    P.cfg.variant = PQRAKA_VARIANT_FIXED;
++    P.cfg.delta_max = PQRAKA_DELTA_MAX_DEFAULT;
++    if (!path) path = "/etc/open5gs/pqraka.conf";
++
++    f = fopen(path, "r");
++    if (!f) {
++        ogs_error("[PQRAKA] cannot open config %s", path);
++        return OGS_ERROR;
++    }
++    while (fgets(line, sizeof(line), f)) {
++        char *k = trim(line), *v = strchr(k, '=');
++        if (*k == '#' || !v) continue;
++        *v++ = 0;
++        k = trim(k);
++        v = trim(v);
++        if (!strcmp(k, "variant"))
++            P.cfg.variant = !strcmp(v, "paper") ? PQRAKA_VARIANT_PAPER
++                          : !strcmp(v, "pp")    ? PQRAKA_VARIANT_PP
++                                                : PQRAKA_VARIANT_FIXED;
++        else if (!strcmp(k, "delta_max"))
++            P.cfg.delta_max = (unsigned)atoi(v);
++        else if (!strcmp(k, "hn_sk"))
++            ogs_cpystrn(skpath, v, sizeof(skpath));
++        else if (!strcmp(k, "state"))
++            ogs_cpystrn(P.state_path, v, sizeof(P.state_path));
++        else if (!strcmp(k, "sub") && P.n < MAX_SUBS) {
++            char imsi[32], khex[80];
++            uint8_t key[PQRAKA_KEY_LEN];
++            /* K: 128-bit Milenage K (zero-extended) or a 256-bit K */
++            memset(key, 0, sizeof(key));
++            if (sscanf(v, "%31s %79s", imsi, khex) != 2 ||
++                    (strlen(khex) != 32 && strlen(khex) != 64)) {
++                ogs_error("[PQRAKA] bad sub line: %s", v);
++                continue;
++            }
++            ogs_ascii_to_hex(khex, strlen(khex), key, strlen(khex) / 2);
++            ogs_cpystrn(P.imsi[P.n], imsi, 16);
++            {
++                uint8_t tb[PQRAKA_SUPI_MAX];
++                int tl = pqraka_imsi_to_tbcd(imsi, tb, sizeof(tb));
++                if (tl < 0 || pqraka_hn_sub_init(&P.sub[P.n], tb, tl, key,
++                            P.cfg.delta_max) != PQRAKA_OK) {
++                    ogs_error("[PQRAKA] bad subscriber %s", imsi);
++                    continue;
++                }
++            }
++            P.ptr[P.n] = &P.sub[P.n];
++            P.n++;
++        }
++    }
++    fclose(f);
++
++    f = fopen(skpath, "rb");
++    if (!f || fread(P.sk, 1, sizeof(P.sk), f) != sizeof(P.sk)) {
++        ogs_error("[PQRAKA] cannot read HN secret key [%s]", skpath);
++        if (f) fclose(f);
++        return OGS_ERROR;
++    }
++    fclose(f);
++
++    load_state();
++    save_state();
++    boot_load();
++    {
++        size_t i;
++        for (i = 0; i < P.n; i++) pidx_add_window(i);
++    }
++    ogs_info("[PQRAKA] SIDF ready: variant=%s delta_max=%u subscribers=%zu",
++            P.cfg.variant == PQRAKA_VARIANT_PP ? "pp" :
++            P.cfg.variant == PQRAKA_VARIANT_FIXED ? "fixed" : "paper",
++            P.cfg.delta_max, P.n);
++    P.loaded = 1;
++    return OGS_OK;
++}
++
++char *ogs_pqraka_supi_from_scheme_output(
++        uint8_t protection_scheme_id, const char *scheme_output_hex)
++{
++    size_t hex_len, len;
++    uint8_t *buf;
++    pqraka_hn_sub_t *m = NULL;
++    int rc, echo = 0;
++    double t0, us;
++    char imsi[2 * PQRAKA_SUPI_MAX + 1];
++    char *supi = NULL;
++    const char *phase;
++
++    if (load_config() != OGS_OK) return NULL;
++    ogs_pqraka_trace("sidf_rx", NULL);
++
++    hex_len = strlen(scheme_output_hex);
++    len = hex_len / 2;
++    buf = ogs_calloc(1, len ? len : 1);
++    ogs_assert(buf);
++    ogs_ascii_to_hex((char *)scheme_output_hex, hex_len, buf, len);
++
++    {
++        uint8_t d[32];
++        unsigned int dl = 32;
++        int i;
++        EVP_Digest(buf, len, d, &dl, EVP_sha256(), NULL);
++        for (i = 0; i < RECENT; i++) {
++            if (!recent[i].valid || memcmp(recent[i].digest, d, 32)) continue;
++            if (now_us() - recent[i].t > PQRAKA_DUP_WINDOW_US) {
++                /* v3.1: a byte-identical SUCI outside the double-resolution
++                   window is a replay (e.g. of a pending SUCI_boot): refuse it */
++                ogs_warn("[PQRAKA] phase=replay scheme=%X bytes=%zu supi=%s "
++                        "(identical SUCI after %.1f s: refused)",
++                        protection_scheme_id, len, recent[i].supi,
++                        (now_us() - recent[i].t) / 1e6);
++                ogs_free(buf);
++                return NULL;
++            }
++            ogs_info("[PQRAKA] phase=dup scheme=%X bytes=%zu us=0.0 supi=%s "
++                    "(identical SUCI resolved again)", protection_scheme_id,
++                    len, recent[i].supi);
++            ogs_free(buf);
++            {
++                const char *im = strncmp(recent[i].supi, "imsi-", 5) ?
++                    recent[i].supi : recent[i].supi + 5;
++                size_t k;
++                for (k = 0; k < P.n; k++)
++                    if (!strcmp(P.imsi[k], im)) P.sess[k] = 1;
++            }
++            return ogs_strdup(recent[i].supi);
++        }
++        memcpy(recent[recent_next].digest, d, 32);
++        recent[recent_next].valid = 0; /* set once resolution succeeds */
++    }
++
++    t0 = now_us();
++    if (protection_scheme_id == PQRAKA_SUCI_SCHEME_BOOT) {
++        uint8_t bd[32];
++        unsigned int bdl = 32;
++        if (len < 1 + PQRAKA_KEM_CT_LEN) { ogs_free(buf); return NULL; }
++        EVP_Digest(buf + 1, PQRAKA_KEM_CT_LEN, bd, &bdl, EVP_sha256(), NULL);
++        if (boot_seen(bd)) {
++            ogs_warn("[PQRAKA] phase=replay scheme=%X bytes=%zu "
++                    "(bootstrap ciphertext already processed: refused)",
++                    protection_scheme_id, len);
++            ogs_free(buf);
++            return NULL;
++        }
++        rc = pqraka_hn_bootstrap(&P.cfg, P.sk, P.ptr, P.n, buf, len, &m);
++        if (rc == PQRAKA_OK && m) boot_add(bd);
++        phase = "1";
++    } else {
++        /* keyed lookup first (PID = bytes 1..16), full scan as fallback */
++        rc = PQRAKA_ERR_MISS;
++        if (len > 1 + PQRAKA_PID_LEN) {
++            uint32_t k = pidx_slot(buf + 1);
++            if (pidx[k].sub > 0 &&
++                    !memcmp(pidx[k].pid, buf + 1, PQRAKA_PID_LEN))
++                rc = pqraka_hn_ratchet(&P.cfg, &P.ptr[pidx[k].sub - 1], 1,
++                        buf, len, &m, &echo);
++        }
++        if (rc == PQRAKA_ERR_MISS)
++            rc = pqraka_hn_ratchet(&P.cfg, P.ptr, P.n, buf, len, &m, &echo);
++        phase = echo ? "echo" : "2";
++    }
++    us = now_us() - t0;
++
++    if (rc != PQRAKA_OK || !m) {
++        ogs_error("[PQRAKA] phase=%s scheme=%X bytes=%zu us=%.1f result=%s",
++                protection_scheme_id == PQRAKA_SUCI_SCHEME_BOOT ? "1" : "2",
++                protection_scheme_id, len, us,
++                rc == PQRAKA_ERR_MISS ? "MISS(phase1-required)" : "REJECT");
++        ogs_free(buf);
++        return NULL;
++    }
++    if (pqraka_tbcd_to_imsi(m->supi, m->supi_len, imsi) < 0) {
++        ogs_free(buf);
++        return NULL;
++    }
++    supi = ogs_msprintf("imsi-%s", imsi);
++    ogs_cpystrn(recent[recent_next].supi, supi, sizeof(recent[0].supi));
++    recent[recent_next].valid = 1;
++    recent[recent_next].t = now_us();
++    recent_next = (recent_next + 1) % RECENT;
++    ogs_info("[PQRAKA] phase=%s scheme=%X bytes=%zu us=%.1f supi=%s idx=%llu",
++            phase, protection_scheme_id, len, us, supi,
++            (unsigned long long)m->idx);
++    if (!echo) save_one(m);
++    P.sess[m - P.sub] = 1; /* Phase 3 of this registration runs PP */
++    ogs_free(buf);
++    return supi;
++}
++
++void ogs_pqraka_auth_confirmed(const char *supi, const uint8_t *rand16)
++{
++    size_t i;
++    const char *imsi;
++
++    if (P.loaded <= 0 || !supi) return;
++    imsi = strncmp(supi, "imsi-", 5) ? supi : supi + 5;
++    for (i = 0; i < P.n; i++) {
++        if (strcmp(P.imsi[i], imsi)) continue;
++        if (P.sub[i].has_pend) {
++            /* PP (R1): the root is Extract(ss || K || RAND) of this AKA run */
++            pqraka_hn_confirm_rand(&P.cfg, &P.sub[i], rand16);
++            ogs_info("[PQRAKA] epoch committed after successful auth supi=%s",
++                    supi);
++            save_one(&P.sub[i]);
++        }
++        return;
++    }
++}
++
++/* ---------------- Phase 3 (PQ-R-AKA++ R2-R4, C11) ---------------- */
++
++static int find_sub(const char *supi)
++{
++    const char *imsi;
++    size_t i;
++    if (P.loaded <= 0 || !supi) return -1;
++    imsi = strncmp(supi, "imsi-", 5) ? supi : supi + 5;
++    for (i = 0; i < P.n; i++)
++        if (!strcmp(P.imsi[i], imsi)) return (int)i;
++    return -1;
++}
++
++/* v3.1 Shield-only rule at the HN: a subscriber provisioned for PQ-R-AKA++ is
++   never served an unshielded challenge, so a null or ECIES SUCI naming it is
++   refused (returns -1). PQRAKA_SHIELD_ONLY=0 disables this for baseline runs
++   that reuse a PQ-provisioned IMSI. */
++int ogs_pqraka_note_plain(const char *supi)
++{
++    const char *e = getenv("PQRAKA_SHIELD_ONLY");
++    int i;
++    if (load_config() != OGS_OK) return 0; /* no PQ provisioning on this core */
++    i = find_sub(supi);
++    if (i < 0) return 0;
++    if (!(e && *e == '0')) {
++        ogs_warn("[PQRAKA] shield-only: non-PQ SUCI for PQ subscriber %s refused", supi);
++        return -1;
++    }
++    P.sess[i] = 0;
++    return 0;
++}
++
++/* v3.1: primary authentication requested with a SUPI (GUTI-identified
++   registration): Phase 3 runs under the subscriber's current chain value. */
++void ogs_pqraka_note_supi_auth(const char *supi)
++{
++    int i;
++    if (load_config() != OGS_OK) return;
++    i = find_sub(supi);
++    if (i < 0) return;
++    P.sess[i] = 1;
++    ogs_info("[PQRAKA] phase=G GUTI-triggered authentication, Phase 3 under the "
++            "current chain value supi=%s idx=%llu", supi,
++            (unsigned long long)P.sub[i].idx);
++}
++
++int ogs_pqraka_build_av(const char *supi, int round,
++        const uint8_t rand16[16], const uint8_t autn16[16],
++        const uint8_t xres_star16[16],
++        char *autn_hex, size_t autn_hex_cap, char *xres_hex, size_t xres_hex_cap)
++{
++    int i = find_sub(supi), rc;
++    uint8_t chal[32], sh[PQRAKA_CH_CT_LEN], xenv[PQRAKA_UL_TOKEN_LEN];
++    uint8_t conf[PQRAKA_DL_PT_LEN], denv[PQRAKA_DL_CT_LEN];
++    uint8_t out[PQRAKA_CH_CT_LEN + PQRAKA_DL_CT_LEN];
++    pqraka_hn_sub_t *s;
++    double t0;
++
++    if (i < 0 || !P.sess[i] || P.cfg.variant != PQRAKA_VARIANT_PP) return 0;
++    {   /* test hook (E3): act as a K-holding fake network that sends an
++           unshielded 5G-AKA challenge to a PQ-R-AKA++ UE */
++        const char *a = getenv("PQRAKA_ATTACK_PLAIN");
++        if (a && *a == '1') {
++            ogs_warn("[PQRAKA] TEST attack: unshielded challenge to PQ UE supi=%s", supi);
++            return 0;
++        }
++    }
++    s = &P.sub[i];
++    t0 = now_us();
++    memcpy(chal, rand16, 16);
++    memcpy(chal + 16, autn16, 16);
++    if (round == 0) memcpy(P.chal0[i], chal, 32);
++
++    rc = pqraka_hn_shield_challenge(&P.cfg, s, chal, sh);
++    if (!rc) rc = pqraka_hn_ul_token(&P.cfg, s, round, chal, xres_star16, xenv); /* v3.2 */
++    if (!rc) rc = pqraka_hn_conf_payload(&P.cfg, s, rand16, conf);
++    if (!rc) rc = pqraka_hn_shield_dl(&P.cfg, s, round, chal, conf, denv);
++    if (rc) {
++        ogs_error("[PQRAKA] phase3 AV build failed (%d) supi=%s", rc, supi);
++        return -1;
++    }
++    memcpy(out, sh, sizeof(sh));
++    memcpy(out + sizeof(sh), denv, sizeof(denv));
++    ogs_hex_to_ascii(out, sizeof(out), autn_hex, autn_hex_cap);
++    ogs_hex_to_ascii(xenv, sizeof(xenv), xres_hex, xres_hex_cap);
++    ogs_info("[PQRAKA] phase=3 av round=%d us=%.1f supi=%s chal_bytes=%d "
++            "ul_bytes=%d dl_bytes=%d", round, now_us() - t0, supi,
++            PQRAKA_CH_CT_LEN, PQRAKA_UL_CT_LEN, PQRAKA_DL_CT_LEN);
++    return 1;
++}
++
++int ogs_pqraka_open_failure(const char *supi, const char *env_hex,
++        uint8_t auts[14])
++{
++    int i = find_sub(supi), rc;
++    uint8_t env[PQRAKA_UL_CT_LEN], pt[PQRAKA_UL_PT_LEN];
++
++    if (i < 0 || !P.sess[i] || P.cfg.variant != PQRAKA_VARIANT_PP) return -1;
++    if (!env_hex || strlen(env_hex) != 2 * PQRAKA_UL_CT_LEN) return -1;
++    ogs_ascii_to_hex((char *)env_hex, strlen(env_hex), env, sizeof(env));
++    rc = pqraka_hn_unshield_ul(&P.cfg, &P.sub[i], 0, P.chal0[i], env, pt);
++    if (rc) {
++        ogs_warn("[PQRAKA] phase=3 round=0 envelope does not open supi=%s", supi);
++        return 0;
++    }
++    /* R3: 0x01 and 0x02 both get a fresh challenge; only 0x01 resyncs SQN */
++    ogs_info("[PQRAKA] phase=3 round=0 outcome=0x%02x supi=%s", pt[0], supi);
++    if (pt[0] == PQRAKA_OUT_SYNC_FAIL) {
++        memcpy(auts, pt + 1, 14);
++        return 1;
++    }
++    return 0;
++}
++
++_Static_assert(OGS_PQRAKA_UL_ENV_LEN == PQRAKA_UL_CT_LEN, "UL envelope size");
++_Static_assert(OGS_PQRAKA_UL_TOKEN_LEN == PQRAKA_UL_TOKEN_LEN, "UL token size");
++
++int ogs_pqraka_ul_verify(const uint8_t token[OGS_PQRAKA_UL_TOKEN_LEN],
++        const uint8_t env[OGS_PQRAKA_UL_ENV_LEN])
++{
++    return pqraka_ul_token_verify(token, env) == PQRAKA_OK;
++}
++
++void ogs_pqraka_trace(const char *ev, const char *id)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_REALTIME, &t);
++    ogs_info("[PQT] ev=%s t=%ld.%06ld id=%s", ev, (long)t.tv_sec,
++            t.tv_nsec / 1000, id ? id : "-");
++}
++
++int ogs_pqraka_fs_kausf(const char *supi, const uint8_t rand16[16], uint8_t kausf[32])
++{
++    int i = find_sub(supi);
++    if (i < 0 || !P.sess[i] || P.cfg.variant != PQRAKA_VARIANT_PP) return 0;
++    if (pqraka_hn_fs_kausf(&P.cfg, &P.sub[i], rand16, kausf) != PQRAKA_OK) return 0;
++    ogs_info("[PQRAKA] phase=3 fs-binding applied supi=%s", supi);
++    return 1;
++}
+diff --git a/lib/sbi/pqraka-sidf.h b/lib/sbi/pqraka-sidf.h
+new file mode 100644
+index 0000000..f1457b6
+--- /dev/null
++++ b/lib/sbi/pqraka-sidf.h
+@@ -0,0 +1,56 @@
++/*
++ * pqraka-sidf.h - PQ-R-AKA+ SUCI de-concealment hooks (testbed patch).
++ */
++#ifndef OGS_PQRAKA_SIDF_H
++#define OGS_PQRAKA_SIDF_H
++
++#include <stdint.h>
++#include <stddef.h>
++
++/* v3.2 sizes (must equal libpqraka's PQRAKA_UL_CT_LEN / PQRAKA_UL_TOKEN_LEN) */
++#define OGS_PQRAKA_UL_ENV_LEN 49   /* UE nonce 16 || payload 17 || tag 16 */
++#define OGS_PQRAKA_UL_TOKEN_LEN 81 /* K_ul,chal 32 || AAD 32 || expected payload 17 */
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Protection schemes 0xC (SUCI_boot) / 0xD (SUCI_ratchet), operator-specific range. */
++#define OGS_PROTECTION_SCHEME_PQRAKA_BOOT 0xC
++#define OGS_PROTECTION_SCHEME_PQRAKA_RATCHET 0xD
++
++char *ogs_pqraka_supi_from_scheme_output(
++        uint8_t protection_scheme_id, const char *scheme_output_hex);
++/* rand16: RAND of the AKA run that succeeded (used by variant pp) */
++void ogs_pqraka_auth_confirmed(const char *supi, const uint8_t *rand16);
++
++/* Testbed timing: logs "[PQT] ev=<ev> t=<CLOCK_REALTIME s.us> id=<id>". */
++void ogs_pqraka_trace(const char *ev, const char *id);
++
++/* Phase 3 (PQ-R-AKA++). The registration used a null-scheme SUCI: no Shield. */
++int ogs_pqraka_note_plain(const char *supi);
++void ogs_pqraka_note_supi_auth(const char *supi);
++/* Returns 1 and fills autn_hex = hex(shielded challenge 60 B || DL continuation 49 B)
++ * and xres_hex = hex(UL verification token 81 B, v3.2) if this registration runs PP;
++ * 0 for a standard AV; -1 on error. */
++int ogs_pqraka_build_av(const char *supi, int round,
++        const uint8_t rand16[16], const uint8_t autn16[16],
++        const uint8_t xres_star16[16],
++        char *autn_hex, size_t autn_hex_cap, char *xres_hex, size_t xres_hex_cap);
++/* Round-0 failure envelope (carried in place of AUTS). Returns 1 with AUTS filled
++ * for a sync failure, 0 for any other outcome, -1 if not a PP session. */
++/* v3 FS-binding: K_AUSF' = HMAC(Expand(MSK', "SEAF-FS"), K_AUSF) for a PP session.
++ * Returns 1 if applied (kausf changed in place), 0 otherwise. */
++int ogs_pqraka_fs_kausf(const char *supi, const uint8_t rand16[16], uint8_t kausf[32]);
++int ogs_pqraka_open_failure(const char *supi, const char *env_hex,
++        uint8_t auts[14]);
++/* v3.2 AUSF: 1 if the UE's UL envelope opens under the token to the expected
++   success payload, 0 otherwise. */
++int ogs_pqraka_ul_verify(const uint8_t token[OGS_PQRAKA_UL_TOKEN_LEN],
++        const uint8_t env[OGS_PQRAKA_UL_ENV_LEN]);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/src/amf/context.c b/src/amf/context.c
+index 1035cf7..11bfdb4 100644
+--- a/src/amf/context.c
++++ b/src/amf/context.c
+@@ -1913,7 +1913,11 @@ amf_ue_t *amf_ue_find_by_message(ogs_nas_5gs_message_t *message)
+                 mobile_identity_suci->protection_scheme_id !=
+                     OGS_PROTECTION_SCHEME_PROFILE_A &&
+                 mobile_identity_suci->protection_scheme_id !=
+-                    OGS_PROTECTION_SCHEME_PROFILE_B) {
++                    OGS_PROTECTION_SCHEME_PROFILE_B &&
++                mobile_identity_suci->protection_scheme_id !=
++                    0xC /* PQ-R-AKA SUCI_boot */ &&
++                mobile_identity_suci->protection_scheme_id !=
++                    0xD /* PQ-R-AKA SUCI_ratchet */) {
+                 ogs_error("Invalid ProtectionSchemeID(%d) in SUCI",
+                     mobile_identity_suci->protection_scheme_id);
+                 return NULL;
+diff --git a/src/amf/context.h b/src/amf/context.h
+index 77997bc..e8f4702 100644
+--- a/src/amf/context.h
++++ b/src/amf/context.h
+@@ -487,6 +487,16 @@ struct amf_ue_s {
+ 
+     /* Hash of XRES*. */
+     uint8_t         hxres_star[OGS_MAX_RES_LEN];
++
++    /* PQ-R-AKA++ Phase 3: shielded challenge (60 B) for the AUTN IE, the UE's UL
++     * envelope (49 B in v3.2), the DL continuation (49 B) and the challenge round. The
++     * AMF cannot open any of them: it relays, as in the paper's Figure 5. */
++    int             pq;
++    int             pq_round;
++    uint8_t         pq_autn[60];
++    uint8_t         pq_res[49]; /* v3.2 UL envelope */
++    uint8_t         pq_denv[49];
++    int             pq_denv_valid;
+     /* Key for AMF derived from NAS key. */
+     uint8_t         kamf[OGS_SHA256_DIGEST_SIZE];
+     OpenAPI_auth_result_e auth_result;
+diff --git a/src/amf/gmm-build.c b/src/amf/gmm-build.c
+index 9bf003e..6822389 100644
+--- a/src/amf/gmm-build.c
++++ b/src/amf/gmm-build.c
+@@ -376,10 +376,41 @@ ogs_pkbuf_t *gmm_build_authentication_request(amf_ue_t *amf_ue)
+ 
+     memcpy(authentication_request->authentication_parameter_rand.rand,
+             amf_ue->rand, OGS_RAND_LEN);
+-    memcpy(authentication_request->authentication_parameter_autn.autn,
+-            amf_ue->autn, OGS_AUTN_LEN);
+-    authentication_request->authentication_parameter_autn.length =
+-            OGS_AUTN_LEN;
++    if (amf_ue->pq) {
++        /* PQ-R-AKA++ R4: AUTN travels only inside the shielded challenge */
++        memcpy(authentication_request->authentication_parameter_autn.autn,
++                amf_ue->pq_autn, sizeof(amf_ue->pq_autn));
++        authentication_request->authentication_parameter_autn.length =
++                sizeof(amf_ue->pq_autn);
++    } else {
++        memcpy(authentication_request->authentication_parameter_autn.autn,
++                amf_ue->autn, OGS_AUTN_LEN);
++        authentication_request->authentication_parameter_autn.length =
++                OGS_AUTN_LEN;
++    }
++
++    return ogs_nas_5gs_plain_encode(&message);
++}
++
++/* PQ-R-AKA++: the 49-byte DL continuation, carried in the EAP message IE of an
++ * AUTHENTICATION RESULT (TS 24.501 8.2.4) before the Security Mode Command. */
++ogs_pkbuf_t *gmm_build_authentication_result(amf_ue_t *amf_ue)
++{
++    ogs_nas_5gs_message_t message;
++    ogs_nas_5gs_authentication_result_t *authentication_result =
++        &message.gmm.authentication_result;
++
++    ogs_assert(amf_ue);
++
++    memset(&message, 0, sizeof(message));
++    message.gmm.h.extended_protocol_discriminator =
++            OGS_NAS_EXTENDED_PROTOCOL_DISCRIMINATOR_5GMM;
++    message.gmm.h.message_type = OGS_NAS_5GS_AUTHENTICATION_RESULT;
++
++    authentication_result->ngksi.tsc = amf_ue->nas.amf.tsc;
++    authentication_result->ngksi.value = amf_ue->nas.amf.ksi;
++    authentication_result->eap_message.length = sizeof(amf_ue->pq_denv);
++    authentication_result->eap_message.buffer = amf_ue->pq_denv;
+ 
+     return ogs_nas_5gs_plain_encode(&message);
+ }
+diff --git a/src/amf/gmm-build.h b/src/amf/gmm-build.h
+index b44ee30..7e3d557 100644
+--- a/src/amf/gmm-build.h
++++ b/src/amf/gmm-build.h
+@@ -45,6 +45,7 @@ ogs_pkbuf_t *gmm_build_security_mode_command(amf_ue_t *amf_ue);
+ 
+ ogs_pkbuf_t *gmm_build_authentication_request(amf_ue_t *amf_ue);
+ ogs_pkbuf_t *gmm_build_authentication_reject(void);
++ogs_pkbuf_t *gmm_build_authentication_result(amf_ue_t *amf_ue);
+ 
+ typedef struct gmm_configuration_update_command_param_s {
+     int registration_requested;
+diff --git a/src/amf/gmm-handler.c b/src/amf/gmm-handler.c
+index fa01e53..0314dd0 100644
+--- a/src/amf/gmm-handler.c
++++ b/src/amf/gmm-handler.c
+@@ -24,6 +24,7 @@
+ #include "sbi-path.h"
+ 
+ #include "gmm-handler.h"
++#include "pqraka-sidf.h"
+ 
+ #undef OGS_LOG_DOMAIN
+ #define OGS_LOG_DOMAIN __gmm_log_domain
+@@ -38,6 +39,7 @@ ogs_nas_5gmm_cause_t gmm_handle_registration_request(amf_ue_t *amf_ue,
+         ogs_nas_security_header_type_t h, NGAP_ProcedureCode_t ngap_code,
+         ogs_nas_5gs_registration_request_t *registration_request)
+ {
++    ogs_pqraka_trace("amf_reg_req_rx", NULL);
+     int served_tai_index = 0;
+     int i;
+     uint8_t gmm_cause;
+@@ -160,7 +162,11 @@ ogs_nas_5gmm_cause_t gmm_handle_registration_request(amf_ue_t *amf_ue,
+             mobile_identity_suci->protection_scheme_id !=
+                 OGS_PROTECTION_SCHEME_PROFILE_A &&
+             mobile_identity_suci->protection_scheme_id !=
+-                OGS_PROTECTION_SCHEME_PROFILE_B) {
++                OGS_PROTECTION_SCHEME_PROFILE_B &&
++            mobile_identity_suci->protection_scheme_id !=
++                0xC /* PQ-R-AKA SUCI_boot */ &&
++            mobile_identity_suci->protection_scheme_id !=
++                0xD /* PQ-R-AKA SUCI_ratchet */) {
+             ogs_error("Invalid ProtectionSchemeID(%d) in SUCI",
+                 mobile_identity_suci->protection_scheme_id);
+             return OGS_5GMM_CAUSE_SEMANTICALLY_INCORRECT_MESSAGE;
+@@ -961,6 +967,7 @@ int gmm_handle_deregistration_request(amf_ue_t *amf_ue,
+ int gmm_handle_authentication_response(amf_ue_t *amf_ue,
+         ogs_nas_5gs_authentication_response_t *authentication_response)
+ {
++    ogs_pqraka_trace("amf_auth_resp_rx", amf_ue ? amf_ue->supi : NULL);
+     ogs_nas_authentication_response_parameter_t
+         *authentication_response_parameter = NULL;
+     uint8_t hxres_star[OGS_MAX_RES_LEN];
+@@ -976,6 +983,25 @@ int gmm_handle_authentication_response(amf_ue_t *amf_ue,
+ 
+     CLEAR_AMF_UE_TIMER(amf_ue->t3560);
+ 
++    if (amf_ue->pq) {
++        /* PQ-R-AKA++: RES* is inside the UL envelope that only the HN can open,
++         * so the SEAF's HXRES* check is dropped (finding P10); relay it. */
++        if (authentication_response_parameter->length !=
++                sizeof(amf_ue->pq_res)) {
++            ogs_error("[%s] Invalid PQ-R-AKA++ envelope length [%d]",
++                    amf_ue->suci, authentication_response_parameter->length);
++            return OGS_ERROR;
++        }
++        memcpy(amf_ue->pq_res, authentication_response_parameter->res,
++                sizeof(amf_ue->pq_res));
++        r = amf_ue_sbi_discover_and_send(
++                OpenAPI_service_name_nausf_auth, NULL,
++                amf_nausf_auth_build_authenticate_confirmation, amf_ue, 0, NULL);
++        ogs_expect(r == OGS_OK);
++        ogs_assert(r != OGS_ERROR);
++        return OGS_OK;
++    }
++
+     if (authentication_response_parameter->length != OGS_MAX_RES_LEN) {
+         ogs_error("[%s] Invalid length [%d]",
+                 amf_ue->suci, authentication_response_parameter->length);
+@@ -1058,7 +1084,11 @@ ogs_nas_5gmm_cause_t gmm_handle_identity_response(amf_ue_t *amf_ue,
+             mobile_identity_suci->protection_scheme_id !=
+                 OGS_PROTECTION_SCHEME_PROFILE_A &&
+             mobile_identity_suci->protection_scheme_id !=
+-                OGS_PROTECTION_SCHEME_PROFILE_B) {
++                OGS_PROTECTION_SCHEME_PROFILE_B &&
++            mobile_identity_suci->protection_scheme_id !=
++                0xC /* PQ-R-AKA SUCI_boot */ &&
++            mobile_identity_suci->protection_scheme_id !=
++                0xD /* PQ-R-AKA SUCI_ratchet */) {
+             ogs_error("Invalid ProtectionSchemeID(%d) in SUCI",
+                 mobile_identity_suci->protection_scheme_id);
+             return OGS_5GMM_CAUSE_SEMANTICALLY_INCORRECT_MESSAGE;
+diff --git a/src/amf/gmm-sm.c b/src/amf/gmm-sm.c
+index fbedd45..fd986ba 100644
+--- a/src/amf/gmm-sm.c
++++ b/src/amf/gmm-sm.c
+@@ -2328,7 +2328,10 @@ void gmm_state_authentication(ogs_fsm_t *s, amf_event_t *e)
+                 CASE(OGS_SBI_HTTP_METHOD_PUT)
+                     rv = amf_nausf_auth_handle_authenticate_confirmation(
+                             amf_ue, sbi_message);
+-                    if (rv != OGS_OK) {
++                    if (rv == OGS_RETRY) {
++                        /* PQ-R-AKA++: round-1 challenge requested */
++                        break;
++                    } else if (rv != OGS_OK) {
+                         ogs_error("[%s] Cannot handle SBI message",
+                                 amf_ue->suci);
+                         r = nas_5gs_send_authentication_reject(amf_ue);
+@@ -2353,6 +2356,11 @@ void gmm_state_authentication(ogs_fsm_t *s, amf_event_t *e)
+                             break;
+                         }
+ 
++                        if (amf_ue->pq && amf_ue->pq_denv_valid) {
++                            r = nas_5gs_send_authentication_result(amf_ue);
++                            ogs_expect(r == OGS_OK);
++                            ogs_assert(r != OGS_ERROR);
++                        }
+                         OGS_FSM_TRAN(&amf_ue->sm, &gmm_state_security_mode);
+                     }
+                     break;
+diff --git a/src/amf/nas-path.c b/src/amf/nas-path.c
+index 5c94993..ccca300 100644
+--- a/src/amf/nas-path.c
++++ b/src/amf/nas-path.c
+@@ -21,6 +21,7 @@
+ #include "ngap-build.h"
+ #include "gmm-build.h"
+ #include "nas-path.h"
++#include "pqraka-sidf.h"
+ 
+ int nas_5gs_send_to_gnb(amf_ue_t *amf_ue, ogs_pkbuf_t *pkbuf)
+ {
+@@ -71,6 +72,7 @@ int nas_5gs_send_to_downlink_nas_transport(
+ 
+ int nas_5gs_send_registration_accept(amf_ue_t *amf_ue)
+ {
++    ogs_pqraka_trace("amf_reg_accept_tx", amf_ue ? amf_ue->supi : NULL);
+     int rv;
+     bool transfer_needed = false;
+ 
+@@ -467,6 +469,7 @@ int nas_5gs_send_identity_request(amf_ue_t *amf_ue)
+ 
+ int nas_5gs_send_authentication_request(amf_ue_t *amf_ue)
+ {
++    if (amf_ue) ogs_pqraka_trace(amf_ue->pq_round ? "amf_auth_req_tx_r1" : "amf_auth_req_tx", amf_ue->supi);
+     int rv;
+     ran_ue_t *ran_ue = NULL;
+     ogs_pkbuf_t *gmmbuf = NULL;
+@@ -511,6 +514,29 @@ int nas_5gs_send_authentication_request(amf_ue_t *amf_ue)
+     return rv;
+ }
+ 
++int nas_5gs_send_authentication_result(amf_ue_t *amf_ue)
++{
++    ogs_pqraka_trace("amf_auth_result_tx", amf_ue ? amf_ue->supi : NULL);
++    int rv;
++    ran_ue_t *ran_ue = NULL;
++    ogs_pkbuf_t *gmmbuf = NULL;
++
++    ogs_assert(amf_ue);
++    ran_ue = ran_ue_find_by_id(amf_ue->ran_ue_id);
++    if (!ran_ue) {
++        ogs_error("[%s] NG context has already been removed", amf_ue->supi);
++        return OGS_NOTFOUND;
++    }
++    gmmbuf = gmm_build_authentication_result(amf_ue);
++    if (!gmmbuf) {
++        ogs_error("gmm_build_authentication_result() failed");
++        return OGS_ERROR;
++    }
++    rv = nas_5gs_send_to_downlink_nas_transport(ran_ue, amf_ue, gmmbuf);
++    ogs_expect(rv == OGS_OK);
++    return rv;
++}
++
+ int nas_5gs_send_authentication_reject(amf_ue_t *amf_ue)
+ {
+     int rv;
+@@ -546,6 +572,7 @@ int nas_5gs_send_authentication_reject(amf_ue_t *amf_ue)
+ 
+ int nas_5gs_send_security_mode_command(amf_ue_t *amf_ue)
+ {
++    ogs_pqraka_trace("amf_smc_tx", amf_ue ? amf_ue->supi : NULL);
+     int rv;
+     ran_ue_t *ran_ue = NULL;
+     ogs_pkbuf_t *gmmbuf = NULL;
+diff --git a/src/amf/nas-path.h b/src/amf/nas-path.h
+index 0c86ca3..0646a5a 100644
+--- a/src/amf/nas-path.h
++++ b/src/amf/nas-path.h
+@@ -50,6 +50,7 @@ int nas_5gs_send_identity_request(amf_ue_t *amf_ue);
+ 
+ int nas_5gs_send_authentication_request(amf_ue_t *amf_ue);
+ int nas_5gs_send_authentication_reject(amf_ue_t *amf_ue);
++int nas_5gs_send_authentication_result(amf_ue_t *amf_ue);
+ 
+ int nas_5gs_send_security_mode_command(amf_ue_t *amf_ue);
+ 
+diff --git a/src/amf/nausf-build.c b/src/amf/nausf-build.c
+index fd0c0c7..df27f08 100644
+--- a/src/amf/nausf-build.c
++++ b/src/amf/nausf-build.c
+@@ -30,9 +30,11 @@ ogs_sbi_request_t *amf_nausf_auth_build_authenticate(
+     uint8_t *auts = data;
+ 
+     char rand_string[OGS_KEYSTRLEN(OGS_RAND_LEN)];
+-    char auts_string[OGS_KEYSTRLEN(OGS_AUTS_LEN)];
++    char auts_string[OGS_KEYSTRLEN(OGS_AUTS_LEN) + 2 * 49];
+ 
+     ogs_assert(amf_ue);
++    if (!auts)
++        amf_ue->pq_round = 0; /* a new authentication starts at round 0 */
+ 
+     memset(&message, 0, sizeof(message));
+     message.h.method = (char *)OGS_SBI_HTTP_METHOD_POST;
+@@ -71,7 +73,13 @@ ogs_sbi_request_t *amf_nausf_auth_build_authenticate(
+ 
+         ogs_hex_to_ascii(amf_ue->rand, OGS_RAND_LEN,
+                 rand_string, sizeof(rand_string));
+-        ogs_hex_to_ascii(auts, OGS_AUTS_LEN, auts_string, sizeof(auts_string));
++        if (auts == amf_ue->pq_res)
++            /* PQ-R-AKA++: the round-0 UL envelope (49 B, v3.2) */
++            ogs_hex_to_ascii(auts, sizeof(amf_ue->pq_res),
++                    auts_string, sizeof(auts_string));
++        else
++            ogs_hex_to_ascii(auts, OGS_AUTS_LEN,
++                    auts_string, sizeof(auts_string));
+ 
+         ResynchronizationInfo.rand = rand_string;
+         ResynchronizationInfo.auts = auts_string;
+@@ -116,7 +124,7 @@ ogs_sbi_request_t *amf_nausf_auth_build_authenticate_confirmation(
+     ogs_sbi_message_t message;
+     ogs_sbi_request_t *request = NULL;
+ 
+-    char xres_star_string[OGS_KEYSTRLEN(OGS_MAX_RES_LEN)];
++    char xres_star_string[OGS_KEYSTRLEN(OGS_MAX_RES_LEN) + 2 * 49];
+ 
+     OpenAPI_confirmation_data_t *ConfirmationData = NULL;
+ 
+@@ -133,8 +141,12 @@ ogs_sbi_request_t *amf_nausf_auth_build_authenticate_confirmation(
+         goto end;
+     }
+ 
+-    ogs_hex_to_ascii(amf_ue->xres_star, sizeof(amf_ue->xres_star),
+-            xres_star_string, sizeof(xres_star_string));
++    if (amf_ue->pq)
++        ogs_hex_to_ascii(amf_ue->pq_res, sizeof(amf_ue->pq_res),
++                xres_star_string, sizeof(xres_star_string));
++    else
++        ogs_hex_to_ascii(amf_ue->xres_star, sizeof(amf_ue->xres_star),
++                xres_star_string, sizeof(xres_star_string));
+ 
+     ConfirmationData->res_star = xres_star_string;
+ 
+diff --git a/src/amf/nausf-handler.c b/src/amf/nausf-handler.c
+index 9ce6cab..c4fd44e 100644
+--- a/src/amf/nausf-handler.c
++++ b/src/amf/nausf-handler.c
+@@ -19,6 +19,8 @@
+ 
+ #include "nausf-handler.h"
+ #include "nas-path.h"
++#include "sbi-path.h"
++#include "nausf-build.h"
+ 
+ int amf_nausf_auth_handle_authenticate(
+         amf_ue_t *amf_ue, ogs_sbi_message_t *message)
+@@ -141,6 +143,11 @@ int amf_nausf_auth_handle_authenticate(
+         amf_ue->hxres_star, sizeof(amf_ue->hxres_star));
+     ogs_ascii_to_hex(AV5G_AKA->autn, strlen(AV5G_AKA->autn),
+         amf_ue->autn, sizeof(amf_ue->autn));
++    amf_ue->pq = strlen(AV5G_AKA->autn) == 2 * sizeof(amf_ue->pq_autn);
++    amf_ue->pq_denv_valid = 0;
++    if (amf_ue->pq)
++        ogs_ascii_to_hex(AV5G_AKA->autn, strlen(AV5G_AKA->autn),
++            amf_ue->pq_autn, sizeof(amf_ue->pq_autn));
+ 
+     /* Clear Security Context */
+     CLEAR_SECURITY_CONTEXT(amf_ue);
+@@ -195,8 +202,31 @@ int amf_nausf_auth_handle_authenticate_confirmation(
+         ogs_kdf_kamf(amf_ue->supi, amf_ue->abba, amf_ue->abba_len,
+                 kseaf, amf_ue->kamf);
+ 
++        if (amf_ue->pq && strlen(ConfirmationDataResponse->kseaf) ==
++                2 * (OGS_SHA256_DIGEST_SIZE + sizeof(amf_ue->pq_denv))) {
++            ogs_ascii_to_hex(
++                ConfirmationDataResponse->kseaf + 2 * OGS_SHA256_DIGEST_SIZE,
++                2 * sizeof(amf_ue->pq_denv),
++                amf_ue->pq_denv, sizeof(amf_ue->pq_denv));
++            amf_ue->pq_denv_valid = 1;
++        }
++
+         return OGS_OK;
+ 
++    } else if (amf_ue->pq && amf_ue->pq_round == 0) {
++        /* PQ-R-AKA++ R3: whatever the outcome, one fresh challenge round. The
++         * round-0 envelope goes to the HN in the resynchronisation field. */
++        int r;
++        ogs_info("[%s] PQ-R-AKA++ round 0 not accepted: round-1 challenge",
++                amf_ue->suci);
++        amf_ue->pq_round = 1;
++        r = amf_ue_sbi_discover_and_send(
++                OpenAPI_service_name_nausf_auth, NULL,
++                amf_nausf_auth_build_authenticate, amf_ue, 0, amf_ue->pq_res);
++        ogs_expect(r == OGS_OK);
++        ogs_assert(r != OGS_ERROR);
++        return OGS_RETRY;
++
+     } else {
+ 
+         ogs_error("[%s] Authentication failed", amf_ue->suci);
+diff --git a/src/ausf/context.h b/src/ausf/context.h
+index e885d6f..881536f 100644
+--- a/src/ausf/context.h
++++ b/src/ausf/context.h
+@@ -74,6 +74,13 @@ struct ausf_ue_s {
+     } auth_event;
+     OpenAPI_auth_result_e auth_result;
+ 
++    /* PQ-R-AKA++ Phase 3: expected UL envelope and the DL continuation, which
++     * is released to the AMF only after a successful confirmation */
++    int pq;
++    uint8_t pq_xenv[81]; /* v3.2: UL verification token */
++    uint8_t pq_denv[49];
++    char pq_autn_hex[2 * 60 + 1];
++
+     uint8_t rand[OGS_RAND_LEN];
+     uint8_t xres_star[OGS_MAX_RES_LEN];
+     uint8_t hxres_star[OGS_MAX_RES_LEN];
+diff --git a/src/ausf/nausf-handler.c b/src/ausf/nausf-handler.c
+index 12b103c..9926b38 100644
+--- a/src/ausf/nausf-handler.c
++++ b/src/ausf/nausf-handler.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "sbi-path.h"
++#include "pqraka-sidf.h"
+ #include "nnrf-handler.h"
+ #include "nausf-handler.h"
+ 
+@@ -70,7 +71,7 @@ bool ausf_nausf_auth_handle_authenticate_confirmation(ausf_ue_t *ausf_ue,
+ {
+     OpenAPI_confirmation_data_t *ConfirmationData = NULL;
+     char *res_star_string = NULL;
+-    uint8_t res_star[OGS_KEYSTRLEN(OGS_MAX_RES_LEN)];
++    uint8_t res_star[OGS_KEYSTRLEN(OGS_MAX_RES_LEN) + 64];
+     int r;
+ 
+     ogs_assert(ausf_ue);
+@@ -98,6 +99,48 @@ bool ausf_nausf_auth_handle_authenticate_confirmation(ausf_ue_t *ausf_ue,
+     ogs_ascii_to_hex(res_star_string, strlen(res_star_string),
+             res_star, sizeof(res_star));
+ 
++    if (ausf_ue->pq) {
++        /* PQ-R-AKA++ v3.2: the UE's 49-byte UL envelope (fresh UE nonce) is
++         * opened under the per-challenge token and its payload compared.
++         * A mismatch (any failure outcome, which the AUSF cannot tell apart)
++         * is answered directly; the AMF then runs the round-1 challenge. */
++        uint8_t env[OGS_PQRAKA_UL_ENV_LEN];
++        ogs_sbi_message_t sendmsg;
++        ogs_sbi_response_t *response = NULL;
++        OpenAPI_confirmation_data_response_t ConfirmationDataResponse;
++        char zero_kseaf[OGS_KEYSTRLEN(OGS_SHA256_DIGEST_SIZE)];
++
++        memset(env, 0, sizeof(env));
++        if (strlen(res_star_string) == 2 * sizeof(env))
++            ogs_ascii_to_hex(res_star_string, strlen(res_star_string),
++                    env, sizeof(env));
++        if (strlen(res_star_string) == 2 * sizeof(env) &&
++                ogs_pqraka_ul_verify(ausf_ue->pq_xenv, env)) {
++            ausf_ue->auth_result = OpenAPI_auth_result_AUTHENTICATION_SUCCESS;
++            r = ausf_sbi_discover_and_send(
++                    OpenAPI_service_name_nudm_ueau, NULL,
++                    ausf_nudm_ueau_build_result_confirmation_inform,
++                    ausf_ue, stream, NULL);
++            ogs_expect(r == OGS_OK);
++            ogs_assert(r != OGS_ERROR);
++            return true;
++        }
++        ogs_warn("[%s] PQ-R-AKA++ envelope mismatch", ausf_ue->suci);
++        ausf_ue->auth_result = OpenAPI_auth_result_AUTHENTICATION_FAILURE;
++        memset(zero_kseaf, '0', sizeof(zero_kseaf) - 1);
++        zero_kseaf[sizeof(zero_kseaf) - 1] = 0;
++        memset(&ConfirmationDataResponse, 0, sizeof(ConfirmationDataResponse));
++        ConfirmationDataResponse.auth_result = ausf_ue->auth_result;
++        ConfirmationDataResponse.supi = ausf_ue->supi;
++        ConfirmationDataResponse.kseaf = zero_kseaf;
++        memset(&sendmsg, 0, sizeof(sendmsg));
++        sendmsg.ConfirmationDataResponse = &ConfirmationDataResponse;
++        response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_OK);
++        ogs_assert(response);
++        ogs_assert(true == ogs_sbi_server_send_response(stream, response));
++        return true;
++    }
++
+     if (memcmp(res_star, ausf_ue->xres_star, OGS_MAX_RES_LEN) != 0) {
+         ogs_log_hexdump(OGS_LOG_WARN, res_star, OGS_MAX_RES_LEN);
+         ogs_log_hexdump(OGS_LOG_WARN, ausf_ue->xres_star, OGS_MAX_RES_LEN);
+diff --git a/src/ausf/nudm-handler.c b/src/ausf/nudm-handler.c
+index b4d3300..256045e 100644
+--- a/src/ausf/nudm-handler.c
++++ b/src/ausf/nudm-handler.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "nudm-handler.h"
++#include "pqraka-sidf.h"
+ 
+ static const char *links_member_name(OpenAPI_auth_type_e auth_type)
+ {
+@@ -202,6 +203,20 @@ bool ausf_nudm_ueau_handle_get(ausf_ue_t *ausf_ue,
+     AV5G_AKA.rand = AuthenticationVector->rand;
+     AV5G_AKA.autn = AuthenticationVector->autn;
+ 
++    ausf_ue->pq = 0;
++    if (strlen(AuthenticationVector->autn) == 2 * (60 + 49) &&
++            strlen(AuthenticationVector->xres_star) == 2 * OGS_PQRAKA_UL_TOKEN_LEN) {
++        /* PQ-R-AKA++: shielded challenge for the AMF, continuation kept here */
++        ausf_ue->pq = 1;
++        memcpy(ausf_ue->pq_autn_hex, AuthenticationVector->autn, 2 * 60);
++        ausf_ue->pq_autn_hex[2 * 60] = 0;
++        ogs_ascii_to_hex(AuthenticationVector->autn + 2 * 60, 2 * 49,
++                ausf_ue->pq_denv, sizeof(ausf_ue->pq_denv));
++        ogs_ascii_to_hex(AuthenticationVector->xres_star, 2 * OGS_PQRAKA_UL_TOKEN_LEN,
++                ausf_ue->pq_xenv, sizeof(ausf_ue->pq_xenv));
++        AV5G_AKA.autn = ausf_ue->pq_autn_hex;
++    }
++
+     ogs_kdf_hxres_star(ausf_ue->rand, ausf_ue->xres_star,
+             ausf_ue->hxres_star);
+     ogs_hex_to_ascii(ausf_ue->hxres_star, sizeof(ausf_ue->hxres_star),
+@@ -282,7 +297,7 @@ bool ausf_nudm_ueau_handle_result_confirmation_inform(ausf_ue_t *ausf_ue,
+     ogs_sbi_message_t sendmsg;
+     ogs_sbi_response_t *response = NULL;
+ 
+-    char kseaf_string[OGS_KEYSTRLEN(OGS_SHA256_DIGEST_SIZE)];
++    char kseaf_string[OGS_KEYSTRLEN(OGS_SHA256_DIGEST_SIZE) + 2 * 49];
+ 
+     OpenAPI_confirmation_data_response_t ConfirmationDataResponse;
+     OpenAPI_auth_event_t *AuthEvent = NULL;
+@@ -358,6 +373,13 @@ bool ausf_nudm_ueau_handle_result_confirmation_inform(ausf_ue_t *ausf_ue,
+             ausf_ue->kausf, ausf_ue->kseaf);
+     ogs_hex_to_ascii(ausf_ue->kseaf, sizeof(ausf_ue->kseaf),
+             kseaf_string, sizeof(kseaf_string));
++    if (ausf_ue->pq &&
++            ausf_ue->auth_result == OpenAPI_auth_result_AUTHENTICATION_SUCCESS)
++        /* PQ-R-AKA++: the 49-byte DL continuation follows K_SEAF (testbed
++         * transport over the unchanged N12 schema) */
++        ogs_hex_to_ascii(ausf_ue->pq_denv, sizeof(ausf_ue->pq_denv),
++                kseaf_string + 2 * OGS_SHA256_DIGEST_SIZE,
++                sizeof(kseaf_string) - 2 * OGS_SHA256_DIGEST_SIZE);
+     ConfirmationDataResponse.kseaf = kseaf_string;
+ 
+     memset(&sendmsg, 0, sizeof(sendmsg));
+diff --git a/src/udm/context.h b/src/udm/context.h
+index a4f4d7b..bc19158 100644
+--- a/src/udm/context.h
++++ b/src/udm/context.h
+@@ -67,6 +67,8 @@ struct udm_ue_s {
+     uint8_t amf[OGS_AMF_LEN];
+     uint8_t rand[OGS_RAND_LEN];
+     uint8_t sqn[OGS_SQN_LEN];
++    /* PQ-R-AKA++ Phase 3: challenge round (0, or 1 after a failed round 0) */
++    int pqraka_round;
+ 
+     ogs_guami_t guami;
+ 
+diff --git a/src/udm/nudm-handler.c b/src/udm/nudm-handler.c
+index eae9128..0aaf81c 100644
+--- a/src/udm/nudm-handler.c
++++ b/src/udm/nudm-handler.c
+@@ -20,10 +20,12 @@
+ #include "sbi-path.h"
+ #include "nnrf-handler.h"
+ #include "nudm-handler.h"
++#include "pqraka-sidf.h"
+ 
+ bool udm_nudm_ueau_handle_get(
+     udm_ue_t *udm_ue, ogs_sbi_stream_t *stream, ogs_sbi_message_t *recvmsg)
+ {
++    ogs_pqraka_trace("udm_av_req_rx", udm_ue ? udm_ue->supi : NULL);
+     OpenAPI_authentication_info_request_t *AuthenticationInfoRequest = NULL;
+     OpenAPI_resynchronization_info_t *ResynchronizationInfo = NULL;
+     int r;
+@@ -32,6 +34,12 @@ bool udm_nudm_ueau_handle_get(
+     ogs_assert(stream);
+     ogs_assert(recvmsg);
+ 
++    /* v3.1: authentication requested by SUPI (GUTI-identified) */
++    if (udm_ue->suci && !strncmp(udm_ue->suci, "imsi-", 5) &&
++            recvmsg->AuthenticationInfoRequest &&
++            !recvmsg->AuthenticationInfoRequest->resynchronization_info)
++        ogs_pqraka_note_supi_auth(udm_ue->supi);
++
+     AuthenticationInfoRequest = recvmsg->AuthenticationInfoRequest;
+     if (!AuthenticationInfoRequest) {
+         ogs_error("[%s] No AuthenticationInfoRequest", udm_ue->suci);
+@@ -71,6 +79,29 @@ bool udm_nudm_ueau_handle_get(
+     ogs_assert(udm_ue->ausf_instance_id);
+ 
+     ResynchronizationInfo = AuthenticationInfoRequest->resynchronization_info;
++    udm_ue->pqraka_round = 0;
++    if (ResynchronizationInfo && ResynchronizationInfo->auts &&
++            strlen(ResynchronizationInfo->auts) != 2 * OGS_AUTS_LEN) {
++        /* PQ-R-AKA++ R3: the AMF carries the round-0 Shield envelope here. Sync
++         * failure (0x01): resynchronise with the AUTS inside; MAC failure (0x02):
++         * no SQN change. Either way a fresh round-1 challenge follows. */
++        uint8_t pq_auts[OGS_AUTS_LEN];
++        int pq = ogs_pqraka_open_failure(udm_ue->supi,
++                ResynchronizationInfo->auts, pq_auts);
++        if (pq >= 0) {
++            udm_ue->pqraka_round = 1;
++            if (pq == 1) {
++                char auts_hex[OGS_KEYSTRLEN(OGS_AUTS_LEN)];
++                char *env_hex = ResynchronizationInfo->auts;
++                ogs_hex_to_ascii(pq_auts, OGS_AUTS_LEN,
++                        auts_hex, sizeof(auts_hex));
++                ResynchronizationInfo->auts = ogs_strdup(auts_hex);
++                ogs_free(env_hex);
++            } else {
++                ResynchronizationInfo = NULL;
++            }
++        }
++    }
+     if (!ResynchronizationInfo) {
+ 
+         r = udm_ue_sbi_discover_and_send(OpenAPI_service_name_nudr_dr, NULL,
+@@ -235,6 +266,10 @@ bool udm_nudm_ueau_handle_result_confirmation_inform(
+     udm_ue->auth_event = OpenAPI_auth_event_copy(
+             udm_ue->auth_event, message->AuthEvent);
+ 
++    /* PQ-R-AKA+ (fix F1/F3): a bootstrap becomes the live epoch only now */
++    if (AuthEvent->success)
++        ogs_pqraka_auth_confirmed(udm_ue->supi, udm_ue->rand);
++
+     r = udm_ue_sbi_discover_and_send(OpenAPI_service_name_nudr_dr, NULL,
+             udm_nudr_dr_build_update_authentication_status,
+             udm_ue, stream, UDM_SBI_NO_STATE, NULL);
+diff --git a/src/udm/nudr-handler.c b/src/udm/nudr-handler.c
+index 7f17902..645ebf5 100644
+--- a/src/udm/nudr-handler.c
++++ b/src/udm/nudr-handler.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "nudr-handler.h"
++#include "pqraka-sidf.h"
+ #include "sbi-path.h"
+ 
+ bool udm_nudr_dr_handle_subscription_authentication(
+@@ -248,6 +249,22 @@ bool udm_nudr_dr_handle_subscription_authentication(
+             ogs_hex_to_ascii(autn, sizeof(autn),
+                     autn_string, sizeof(autn_string));
+             AuthenticationVector.autn = autn_string;
++
++            /* PQ-R-AKA++ Phase 3: shielded challenge + DL continuation travel in
++             * autn, the UL verification token (v3.2) in xresStar (testbed transport over
++             * the unchanged N13 schema). */
++            {
++                static char pq_autn[2 * (60 + 49) + 1];
++                static char pq_xres[2 * OGS_PQRAKA_UL_TOKEN_LEN + 1];
++                if (ogs_pqraka_build_av(udm_ue->supi, udm_ue->pqraka_round,
++                        udm_ue->rand, autn, xres_star,
++                        pq_autn, sizeof(pq_autn), pq_xres, sizeof(pq_xres)) == 1) {
++                    AuthenticationVector.autn = pq_autn;
++                    AuthenticationVector.xres_star = pq_xres;
++                }
++            }
++            /* PQ-R-AKA++ v3: bind K_AUSF to the session's chain value (FS of K_SEAF) */
++            ogs_pqraka_fs_kausf(udm_ue->supi, udm_ue->rand, kausf);
+             ogs_hex_to_ascii(kausf, sizeof(kausf),
+                     kausf_string, sizeof(kausf_string));
+             AuthenticationVector.kausf = kausf_string;
+@@ -259,6 +276,7 @@ bool udm_nudr_dr_handle_subscription_authentication(
+ 
+             ogs_assert(AuthenticationInfoResult.auth_type);
+             sendmsg.AuthenticationInfoResult = &AuthenticationInfoResult;
++            ogs_pqraka_trace("udm_av_tx", udm_ue->supi);
+ 
+             response = ogs_sbi_build_response(&sendmsg, OGS_SBI_HTTP_STATUS_OK);
+             ogs_assert(response);

@@ -1,0 +1,2 @@
+# phase=pq1 n=1 rrc_complete_bytes=1142 rrc_complete_to_auth_median=18.555 rrc_complete_to_auth_p95=18.555 auth_to_accept_median=57.452 auth_to_accept_p95=57.452 total_median=84.346 total_p95=84.346 ue_suci_us_median=1361.2 ue_suci_us_p95=1361.2
+# phase=pq2 n=2 rrc_complete_bytes=69 rrc_complete_to_auth_median=15.256 rrc_complete_to_auth_p95=14.344 auth_to_accept_median=56.438 auth_to_accept_p95=56.319 total_median=79.441 total_p95=78.699 ue_suci_us_median=1275.7 ue_suci_us_p95=1259.2

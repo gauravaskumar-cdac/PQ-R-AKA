@@ -1,0 +1,4 @@
+run,phase,accepted,suci_bytes,rrc_complete_bytes,ue_suci_us,access_to_rrc_complete,rrc_complete_to_auth,auth_to_accept,total
+run_001,eciesA,1,45,73,1647.9,8.445,13.976,54.932,77.353
+run_002,eciesA,1,45,73,1657.7,8.02,14.343,56.669,79.032
+run_003,eciesA,1,45,73,1902.6,8.396,15.311,53.725,77.432

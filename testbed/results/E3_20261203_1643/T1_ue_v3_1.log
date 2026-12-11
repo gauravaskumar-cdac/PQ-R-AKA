@@ -1,0 +1,138 @@
+3467.256958 [UTIL] I running in SA mode (no --phy-test, --do-ra, --nsa option present)
+3467.256980 [UTIL] I threadCreate() for Tpool0_-1: creating thread (no affinity, default priority)
+3467.257068 [UTIL] I threadCreate() for Tpool1_-1: creating thread (no affinity, default priority)
+3467.257116 [UTIL] I threadCreate() for Tpool2_-1: creating thread (no affinity, default priority)
+3467.257165 [UTIL] I threadCreate() for Tpool3_-1: creating thread (no affinity, default priority)
+3467.257193 [UTIL] I threadCreate() for Tpool4_-1: creating thread (no affinity, default priority)
+3467.257219 [UTIL] I threadCreate() for Tpool5_-1: creating thread (no affinity, default priority)
+3467.257249 [UTIL] I threadCreate() for Tpool6_-1: creating thread (no affinity, default priority)
+3467.257277 [UTIL] I threadCreate() for Tpool7_-1: creating thread (no affinity, default priority)
+3467.257344 [UTIL] W no SYS_NICE capability: cannot set thread priority and affinity, consider running with sudo for optimum performance
+3468.257521 [OPT] I OPT disabled
+3468.257663 [HW] I Version: Branch: HEAD Abrev. Hash: 68191088ab Date: Fri Nov 22 14:46:10 2024 +0100
+3468.259417 [UTIL] E Error opening socket oaitun_ue1 (1:Operation not permitted)
+3468.259423 [PDCP] I UE pdcp will use tun interface
+3468.259440 [PDCP] E fcntl(F_SETFL) failed on fd -1: errno 9, Bad file descriptor
+3468.259478 [SIM] I UICC simulation: IMSI=001010000000001, IMEISV=6754567890123413, Ki=fec86ba6eb707ed08905757b1bb44b8f, OPc=C42449363BBAD02B66D16BC975D77CC1, DNN=internet, SST=0x01, SD=0xffffff
+3468.259505 [NR_MAC] I [UE0] Initializing MAC
+3468.259508 [PDCP] E error: cannot read() from fd -1: errno 9, Bad file descriptor
+3468.260417 [NR_MAC] I Initializing dl and ul config_request. num_slots = 20
+3468.260463 [RLC] I Activated srb0 for UE 0
+3468.260469 [RLC] W SRB0 already exists for UE 0, do nothing
+3468.260472 [PHY] I Set UE_fo_compensation 0, UE_scan_carrier 0, UE_no_timing_correction 0 
+, chest-freq 0, chest-time 0
+3468.260473 [PHY] I Set UE nb_rx_antenna 1, nb_tx_antenna 1, threequarter_fs 0, ssb_start_subcarrier 516
+3468.260478 [PHY] I SA init parameters. DL freq 3619200000 UL offset 0 SSB numerology 1 N_RB_DL 106
+3468.260483 [PHY] I Init: N_RB_DL 106, first_carrier_offset 1412, nb_prefix_samples 144,nb_prefix_samples0 176, ofdm_symbol_size 2048
+3468.260484 [PHY] W samples_per_subframe 61440/per second 61440000, wCP 57344
+3468.260487 [PHY] I Initializing UE vars for gNB TXant 1, UE RXant 1
+3468.365253 [PHY] I prs_config configuration NOT found..!! Skipped configuring UE for the PRS reception
+3468.484056 [PHY] I UE 0 Setting N_TA_offset to 800 samples (UL Freq 3619200000, N_RB 106, mu 1)
+3468.484071 [PHY] I HW: Configuring card 0, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484078 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484081 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.484082 [PHY] I HW: Configuring card 1, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484083 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484085 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.484086 [PHY] I HW: Configuring card 2, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484087 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484088 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.484089 [PHY] I HW: Configuring card 3, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484090 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484092 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.484093 [PHY] I HW: Configuring card 4, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484102 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484104 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.484105 [PHY] I HW: Configuring card 5, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484106 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484107 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.484109 [PHY] I HW: Configuring card 6, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484110 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484111 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.484112 [PHY] I HW: Configuring card 7, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+3468.484113 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+3468.484115 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+3468.523085 [PHY] I Intializing UE Threads for instance 0 ...
+3468.523103 [UTIL] I threadCreate() for UEthread_0: creating thread (no affinity, default priority)
+3468.524667 [UTIL] I threadCreate() for L1_UE_stats_0: creating thread (no affinity, default priority)
+3468.526218 [NR_RRC] I create TASK_RRC_NRUE 
+3468.526224 [UTIL] I threadCreate() for TASK_RRC_NRUE: creating thread (no affinity, default priority)
+3468.527877 [HW] I Running as client: will connect to a rfsimulator server side
+3468.527935 [UTIL] I threadCreate() for TASK_NAS_NRUE: creating thread (no affinity, default priority)
+3468.527951 [HW] I [RRU] has loaded RFSIMULATOR device.
+3468.527953 [HW] I Trying to connect to 127.0.0.1:4043
+3468.528048 [HW] I Connection to 127.0.0.1:4043 established
+3468.738034 [PHY] W SSB position provided
+3468.738063 [NR_PHY] W Starting sync detection
+3468.738070 [PHY] I [UE thread Synch] Running Initial Synch 
+3468.738073 [NR_PHY] I Starting cell search with center freq: 3619200000, bandwidth: 106. Scanning for 1 number of GSCN.
+3468.739647 [NR_PHY] I Scanning GSCN: 0, with SSB offset: 516, SSB Freq: 0.000000
+3468.841279 [PHY] I Initial sync: pbch decoded sucessfully, ssb index 0
+3468.841298 [PHY] I pbch rx ok. rsrp:51 dB/RE, adjust_rxgain:-1 dB
+3468.841306 [NR_PHY] A Cell Detected with GSCN: 0, SSB SC offset: 516, SSB Ref: 0.000000, PSS Corr peak: 99 dB, PSS Corr Average: 61
+3468.841648 [PHY] I [UE0] In synch, rx_offset 460800 samples
+3468.841650 [PHY] I [UE 0] Measured Carrier Frequency offset 5 Hz
+3468.841651 [PHY] A Initial sync successful, PCI: 0
+3468.841652 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200005 Hz, rx_freq 3619200005 Hz, tune_offset 0
+3468.841656 [PHY] I Got synch: hw_slot_offset 30, carrier off 5 Hz, rxgain 0.000000 (DL 3619200005.000000 Hz, UL 3619200005.000000 Hz)
+3468.844497 [PHY] A UE synchronized! decoded_frame_rx=362 UE->init_sync_frame=1 trashed_frames=52
+3468.844506 [PHY] I Resynchronizing RX by 460800 samples
+3468.846240 [HW] I received write reorder clear context
+3468.846587 [HW] W Gap in writing to USRP: last written 255590399, now 255681759, gap 91360
+3468.846796 [NR_RRC] A SIB1 decoded
+3468.911637 [NR_PHY] I ============================================
+3468.911665 [NR_PHY] I [UE 0] Harq round stats for Downlink: 1/0/0
+3468.911666 [NR_PHY] I ============================================
+3469.019779 [MAC] I Initialization of 4-Step CBRA procedure
+3469.020915 [NR_MAC] I PRACH scheduler: Selected RO Frame 503, Slot 19, Symbol 0, Fdm 0
+3469.021169 [PHY] I PRACH [UE 0] in frame.slot 503.19, placing PRACH in position 2828, Msg1/MsgA-Preamble frequency start 0 (k1 0), preamble_offset 1, first_nonzero_root_idx 0
+3469.022756 [NR_MAC] I [UE 0][RAPROC][RA-RNTI 0005] Got BI RAR subPDU 267 ms
+3469.022767 [NR_MAC] I [UE 0][RAPROC][RA-RNTI 010b] Got RAPID RAR subPDU
+3469.022768 [NR_MAC] A [UE 0][RAPROC][504.7] Found RAR with the intended RAPID 5
+3469.022779 [MAC] W received TA command 31
+3469.022793 [PHY] I RAR-Msg2 decoded
+3469.023120 [NR_MAC] A [RAPROC][504.17] RA-Msg3 transmitted
+3469.026197 [MAC] I [UE 0]Frame 505 Contention resolution identity: 0x130c804b2b26 Terminating RA procedure
+3469.026212 [MAC] A [UE 0][505.10][RAPROC] 4-Step RA procedure succeeded. CBRA: Contention Resolution is successful.
+3469.026244 [NR_RRC] I [UE0][RAPROC] Logical Channel DL-CCCH (SRB0), Received NR_RRCSetup
+3469.026370 [RLC] I Added srb 1 to UE 0
+3469.026374 [MAC] I [UE 0] Applying CellGroupConfig from gNodeB
+3469.026596 [NR_RRC] I State = NR_RRC_CONNECTED
+3469.026598 [NR_RRC] I [PQT] ev=ue_rrc_setup_complete_tx t=1796296434.665126
+3469.028141 [NAS] I [PQRAKA] UE phase=1 scheme=C bytes=1113 us=1377.6 idx=0 gen=0
+3469.028158 [NR_RRC] I [UE 0][RAPROC] Logical Channel UL-DCCH (SRB1), Generating RRCSetupComplete (bytes1142)
+3469.041701 [NR_PHY] I ============================================
+3469.041716 [NR_PHY] I [UE 0] Harq round stats for Downlink: 4/0/0
+3469.041717 [NR_PHY] I ============================================
+3469.044467 [NAS] I [UE 0] Received NAS_DOWNLINK_DATA_IND: length 42 , buffer 0x7c43a813d4f0
+3469.044486 [NAS] I [PQT] ev=ue_auth_req_rx t=1796296434.683014
+3469.045506 [NAS] I [PQRAKA] UE phase=3 fs-binding applied
+3469.046339 [NAS] I  nr_nas_msg.c:442  derive_kgnb  with count= 0
+3469.046788 [NAS] I [PQRAKA] UE aka plain us=2297.3
+3469.046795 [NAS] I [PQT] ev=ue_auth_resp_tx t=1796296434.685323
+3469.055855 [NAS] I [UE 0] Received NAS_DOWNLINK_DATA_IND: length 19 , buffer 0x7c438c00de90
+3469.055869 [NAS] I [PQT] ev=ue_smc_rx t=1796296434.694397
+3469.055874 [NAS] E [PQRAKA] Security Mode refused: no valid continuation from the HN
+3469.062934 [NR_RRC] I [UE 0] Received RRC Release (gNB 0)
+3469.074888 [NR_MAC] I [UE0] Initializing MAC
+3469.075019 [NR_RRC] I RRC moved into IDLE state
+3469.075030 [NAS] I [UE 0] Received NR_NAS_CONN_RELEASE_IND: cause 2
+Press ^C again to trigger immediate shutdown
+4138.264762 [NAS] I [UE 0] Received NAS_DEREGISTRATION_REQ
+4138.264769 [NAS] W No GUTI, cannot trigger deregistration request.
+4138.265758 [NR_MAC] A Received detach indication
+4138.267666 [NR_RRC] I RRC moved into IDLE state
+4138.267687 [NAS] I [UE 0] Received NR_NAS_CONN_RELEASE_IND: cause 2
+CMDLINE: "$HOME/PQAKA/v3/testbed/bin/nr-uesoftmodem.v3" "-r" "106" "--numerology" "1" "--band" "78" "-C" "3619200000" "--rfsim" "--rfsimulator.serveraddr" "127.0.0.1" "-O" "$HOME/PQAKA/testbed/ran/ue.pqraka.conf" "--log_config.global_log_options" "level,nocolor,time" 
+[CONFIG] function config_libconfig_init returned 0
+UE threads created by 78422
+TYPE <CTRL-C> TO TERMINATE
+Initializing random number generator, seed 17440618370824959878
+kgnb : 7b 1b 38 58 7e 78 7c f2 f8 a2 20 86 8b f9 a3 6f fc 20 68 05 c5 d7 5e aa fa b9 d5 0a e9 cc 76 c7 
+kausf:f7 9e db 13 8e a2 df 6e fe 6a da ec a4 3c d2 89 3c 55 94 d7 fd a0 29 a9 9 c2 e2 6a 45 d5 ca ba 
+kseaf:73 71 0 90 35 57 46 b7 65 bd 89 86 f9 f4 2d 6a 74 e7 3d 27 97 44 a3 5 c1 eb c8 bd 61 96 15 76 
+kamf:63 4f 54 a9 93 ca 46 cf ab 24 67 5c e0 7c 4c a4 bd 4c ab bc a8 b2 fa 16 2 a a b3 d5 d4 ec 12 
+Entering ITTI signals handler
+TYPE <CTRL-C> TO TERMINATE
+Returned from ITTI signal handler
+oai_exit=1

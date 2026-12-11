@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: pqraka
+Description: PQ-R-AKA+ cryptographic core
+Version: 0.1
+Requires: liboqs libcrypto
+Libs: -L${libdir} -lpqraka
+Cflags: -I${includedir}

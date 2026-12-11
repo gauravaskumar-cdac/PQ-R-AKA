@@ -1,0 +1,9 @@
+auth_SN_to_UE	0	143s	  auth_SN_to_UE (all-traces): verified (1571 steps)
+auth_UE_to_HN	0	148s	  auth_UE_to_HN (all-traces): verified (2240 steps)
+auth_UE_to_HN_injective	124	1800s	
+auth_HN_to_UE_injective	124	1801s	
+key_agreement_UE_SN	124	1800s	
+sess_key_secrecy	0	92s	  sess_key_secrecy (all-traces): verified (406 steps)
+kseaf_fs	0	191s	  kseaf_fs (all-traces): verified (3471 steps)
+no_double_advance_same_pid	124	1801s	
+done

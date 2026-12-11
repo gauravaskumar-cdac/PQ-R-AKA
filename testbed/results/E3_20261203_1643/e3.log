@@ -1,0 +1,28 @@
+[16:43:26] T1: K-holding network sends unshielded challenges (UDM hook)
+[16:43:58] T1 ue_v3 1: SMC_REFUSED_BY_UE  aka plain;UE phase=1 scheme=C bytes=1113;ue_smc_rx;
+[16:44:48] T1 ue_v31 1: NO_RESPONSE  
+[16:44:48]   (attempt 1: UE never reached NAS; retrying)
+[16:45:38] T1 ue_v31 1: NO_RESPONSE  
+[16:45:38]   (attempt 2: UE never reached NAS; retrying)
+[16:46:28] T1 ue_v31 1: NO_RESPONSE  
+[16:46:28]   (attempt 3: UE never reached NAS; retrying)
+[16:47:18] T1 ue_v3 2: NO_RESPONSE  
+[16:47:18]   (attempt 1: UE never reached NAS; retrying)
+[16:48:09] T1 ue_v3 2: NO_RESPONSE  
+[16:48:09]   (attempt 2: UE never reached NAS; retrying)
+[16:48:59] T1 ue_v3 2: NO_RESPONSE  
+[16:48:59]   (attempt 3: UE never reached NAS; retrying)
+[16:49:49] T1 ue_v31 2: NO_RESPONSE  
+[16:49:49]   (attempt 1: UE never reached NAS; retrying)
+[16:50:39] T1 ue_v31 2: NO_RESPONSE  
+[16:50:39]   (attempt 2: UE never reached NAS; retrying)
+[16:51:30] T1 ue_v31 2: NO_RESPONSE  
+[16:51:30]   (attempt 3: UE never reached NAS; retrying)
+[16:52:20] T1 ue_v3 3: NO_RESPONSE  
+[16:52:20]   (attempt 1: UE never reached NAS; retrying)
+[16:53:10] T1 ue_v3 3: NO_RESPONSE  
+[16:53:10]   (attempt 2: UE never reached NAS; retrying)
+[16:54:00] T1 ue_v3 3: NO_RESPONSE  
+[16:54:00]   (attempt 3: UE never reached NAS; retrying)
+[16:54:50] T1 ue_v31 3: NO_RESPONSE  
+[16:54:50]   (attempt 1: UE never reached NAS; retrying)

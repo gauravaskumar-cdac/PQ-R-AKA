@@ -1,0 +1,268 @@
+262419.738008 [UTIL] I running in SA mode (no --phy-test, --do-ra, --nsa option present)
+262419.738031 [UTIL] I threadCreate() for Tpool0_-1: creating thread (no affinity, default priority)
+262419.738091 [UTIL] I threadCreate() for Tpool1_-1: creating thread (no affinity, default priority)
+262419.738123 [UTIL] I threadCreate() for Tpool2_-1: creating thread (no affinity, default priority)
+262419.738150 [UTIL] I threadCreate() for Tpool3_-1: creating thread (no affinity, default priority)
+262419.738176 [UTIL] I threadCreate() for Tpool4_-1: creating thread (no affinity, default priority)
+262419.738201 [UTIL] I threadCreate() for Tpool5_-1: creating thread (no affinity, default priority)
+262419.738229 [UTIL] I threadCreate() for Tpool6_-1: creating thread (no affinity, default priority)
+262419.738256 [UTIL] I threadCreate() for Tpool7_-1: creating thread (no affinity, default priority)
+262419.738320 [UTIL] W no SYS_NICE capability: cannot set thread priority and affinity, consider running with sudo for optimum performance
+262420.738531 [OPT] I OPT disabled
+262420.738685 [HW] I Version: Branch: HEAD Abrev. Hash: 68191088ab Date: Fri Nov 22 14:46:10 2024 +0100
+262420.740291 [UTIL] E Error opening socket oaitun_ue1 (1:Operation not permitted)
+262420.740295 [PDCP] I UE pdcp will use tun interface
+262420.740300 [PDCP] E fcntl(F_SETFL) failed on fd -1: errno 9, Bad file descriptor
+262420.740337 [SIM] I UICC simulation: IMSI=001010000000001, IMEISV=6754567890123413, Ki=fec86ba6eb707ed08905757b1bb44b8f, OPc=C42449363BBAD02B66D16BC975D77CC1, DNN=internet, SST=0x01, SD=0xffffff
+262420.740368 [NR_MAC] I [UE0] Initializing MAC
+262420.740370 [PDCP] E error: cannot read() from fd -1: errno 9, Bad file descriptor
+262420.741176 [NR_MAC] I Initializing dl and ul config_request. num_slots = 20
+262420.741219 [RLC] I Activated srb0 for UE 0
+262420.741225 [RLC] W SRB0 already exists for UE 0, do nothing
+262420.741226 [PHY] I Set UE_fo_compensation 0, UE_scan_carrier 0, UE_no_timing_correction 0 
+, chest-freq 0, chest-time 0
+262420.741227 [PHY] I Set UE nb_rx_antenna 1, nb_tx_antenna 1, threequarter_fs 0, ssb_start_subcarrier 516
+262420.741232 [PHY] I SA init parameters. DL freq 3619200000 UL offset 0 SSB numerology 1 N_RB_DL 106
+262420.741235 [PHY] I Init: N_RB_DL 106, first_carrier_offset 1412, nb_prefix_samples 144,nb_prefix_samples0 176, ofdm_symbol_size 2048
+262420.741236 [PHY] W samples_per_subframe 61440/per second 61440000, wCP 57344
+262420.741240 [PHY] I Initializing UE vars for gNB TXant 1, UE RXant 1
+262420.844440 [PHY] I prs_config configuration NOT found..!! Skipped configuring UE for the PRS reception
+262420.956393 [PHY] I UE 0 Setting N_TA_offset to 800 samples (UL Freq 3619200000, N_RB 106, mu 1)
+262420.956408 [PHY] I HW: Configuring card 0, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956412 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956414 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.956416 [PHY] I HW: Configuring card 1, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956417 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956418 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.956419 [PHY] I HW: Configuring card 2, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956420 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956422 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.956423 [PHY] I HW: Configuring card 3, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956424 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956425 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.956426 [PHY] I HW: Configuring card 4, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956435 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956437 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.956438 [PHY] I HW: Configuring card 5, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956439 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956440 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.956442 [PHY] I HW: Configuring card 6, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956443 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956444 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.956445 [PHY] I HW: Configuring card 7, sample_rate 61440000.000000, tx/rx num_channels 1/1, duplex_mode TDD
+262420.956446 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200000 Hz, rx_freq 3619200000 Hz, tune_offset 0
+262420.956448 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_gain 0, rx_gain 110
+262420.995337 [PHY] I Intializing UE Threads for instance 0 ...
+262420.995353 [UTIL] I threadCreate() for UEthread_0: creating thread (no affinity, default priority)
+262420.996679 [UTIL] I threadCreate() for L1_UE_stats_0: creating thread (no affinity, default priority)
+262420.998152 [NR_RRC] I create TASK_RRC_NRUE 
+262420.998157 [UTIL] I threadCreate() for TASK_RRC_NRUE: creating thread (no affinity, default priority)
+262420.999983 [HW] I Running as client: will connect to a rfsimulator server side
+262420.999992 [UTIL] I threadCreate() for TASK_NAS_NRUE: creating thread (no affinity, default priority)
+262421.000059 [HW] I [RRU] has loaded RFSIMULATOR device.
+262421.000063 [HW] I Trying to connect to 127.0.0.1:4043
+262421.000154 [HW] I Connection to 127.0.0.1:4043 established
+262421.209237 [PHY] W SSB position provided
+262421.209266 [NR_PHY] W Starting sync detection
+262421.209271 [PHY] I [UE thread Synch] Running Initial Synch 
+262421.209274 [NR_PHY] I Starting cell search with center freq: 3619200000, bandwidth: 106. Scanning for 1 number of GSCN.
+262421.211028 [NR_PHY] I Scanning GSCN: 0, with SSB offset: 516, SSB Freq: 0.000000
+262421.411843 [PHY] I Initial sync: pbch decoded sucessfully, ssb index 0
+262421.411860 [PHY] I pbch rx ok. rsrp:51 dB/RE, adjust_rxgain:-1 dB
+262421.411904 [NR_PHY] A Cell Detected with GSCN: 0, SSB SC offset: 516, SSB Ref: 0.000000, PSS Corr peak: 99 dB, PSS Corr Average: 61
+262421.412303 [PHY] I [UE0] In synch, rx_offset 416896 samples
+262421.412308 [PHY] I [UE 0] Measured Carrier Frequency offset 6 Hz
+262421.412309 [PHY] A Initial sync successful, PCI: 0
+262421.412311 [PHY] I HW: Configuring channel 0 (rf_chain 0): setting tx_freq 3619200006 Hz, rx_freq 3619200006 Hz, tune_offset 0
+262421.412314 [PHY] I Got synch: hw_slot_offset 27, carrier off 6 Hz, rxgain 0.000000 (DL 3619200006.000000 Hz, UL 3619200006.000000 Hz)
+262421.416219 [PHY] A UE synchronized! decoded_frame_rx=824 UE->init_sync_frame=0 trashed_frames=102
+262421.416228 [PHY] I Resynchronizing RX by 416896 samples
+262421.417771 [HW] I received write reorder clear context
+262421.417943 [HW] W Gap in writing to USRP: last written 47126323199, now 47126414559, gap 91360
+262421.421084 [NR_RRC] A SIB1 decoded
+262421.485824 [NR_PHY] I ============================================
+262421.485855 [NR_PHY] I [UE 0] Harq round stats for Downlink: 1/0/0
+262421.485857 [NR_PHY] I ============================================
+262421.500280 [MAC] I Initialization of 4-Step CBRA procedure
+262421.501447 [NR_MAC] I PRACH scheduler: Selected RO Frame 967, Slot 19, Symbol 4, Fdm 0
+262421.501682 [PHY] I PRACH [UE 0] in frame.slot 967.19, placing PRACH in position 2828, Msg1/MsgA-Preamble frequency start 0 (k1 0), preamble_offset 12, first_nonzero_root_idx 0
+262421.503301 [NR_MAC] I [UE 0][RAPROC][RA-RNTI 0005] Got BI RAR subPDU 271 ms
+262421.503312 [NR_MAC] I [UE 0][RAPROC][RA-RNTI 010f] Got RAPID RAR subPDU
+262421.503313 [NR_MAC] A [UE 0][RAPROC][968.7] Found RAR with the intended RAPID 62
+262421.503315 [MAC] W received TA command 31
+262421.503326 [PHY] I RAR-Msg2 decoded
+262421.503622 [NR_MAC] A [RAPROC][968.17] RA-Msg3 transmitted
+262421.506349 [MAC] I [UE 0]Frame 969 Contention resolution identity: 0x1bda2dd36be6 Terminating RA procedure
+262421.506371 [MAC] A [UE 0][969.10][RAPROC] 4-Step RA procedure succeeded. CBRA: Contention Resolution is successful.
+262421.506393 [NR_RRC] I [UE0][RAPROC] Logical Channel DL-CCCH (SRB0), Received NR_RRCSetup
+262421.506528 [RLC] I Added srb 1 to UE 0
+262421.506532 [MAC] I [UE 0] Applying CellGroupConfig from gNodeB
+262421.506836 [NR_RRC] I State = NR_RRC_CONNECTED
+262421.506850 [NR_RRC] I [UE 0][RAPROC] Logical Channel UL-DCCH (SRB1), Generating RRCSetupComplete (bytes33)
+262421.519949 [NAS] I [UE 0] Received NAS_DOWNLINK_DATA_IND: length 42 , buffer 0x7069e011c220
+262421.522234 [NAS] I  nr_nas_msg.c:425  derive_kgnb  with count= 0
+262421.531783 [NAS] I [UE 0] Received NAS_DOWNLINK_DATA_IND: length 19 , buffer 0x7069e011b7e0
+262421.548226 [NR_RRC] I Received securityModeCommand (gNB 0)
+262421.548246 [NR_RRC] I Receiving from SRB1 (DL-DCCH), Processing securityModeCommand
+262421.548248 [NR_RRC] I Security algorithm is set to nea0
+262421.548249 [NR_RRC] I Integrity protection algorithm is set to nia2
+262421.549311 [NR_RRC] I Receiving from SRB1 (DL-DCCH), encoding securityModeComplete, rrc_TransactionIdentifier: 2
+262421.554549 [NR_RRC] I Received Capability Enquiry (gNB 0)
+262421.554562 [NR_RRC] I Receiving from SRB1 (DL-DCCH), Processing UECapabilityEnquiry
+CMDLINE: "$HOME/openairinterface5g/cmake_targets/ran_build/build/nr-uesoftmodem" "-r" "106" "--numerology" "1" "--band" "78" "-C" "3619200000" "--rfsim" "--rfsimulator.serveraddr" "127.0.0.1" "-O" "$HOME/PQAKA/testbed/ran/ue.pqraka.conf" "--log_config.global_log_options" "level,nocolor,time" 
+[CONFIG] function config_libconfig_init returned 0
+UE threads created by 1119326
+TYPE <CTRL-C> TO TERMINATE
+Initializing random number generator, seed 6510120015383842647
+kgnb : 39 9e ba 53 5e 6a ac e1 19 44 bc 2c d3 0f 1e f4 17 11 d7 20 4a 04 29 3c 67 41 5a 29 2f 30 a6 51 
+kausf:93 0 c0 f1 f2 a9 2b 3 3a 61 79 8d 95 8f 5 b0 c7 d2 11 23 89 72 a5 d aa 4 4d ce 5e 8c f1 d9 
+kseaf:a1 73 66 89 e9 4d 30 52 e4 64 1 3e 8b d3 e db 20 b5 c5 6f 34 fe da 58 17 77 b3 35 20 d8 5b ac 
+kamf:7d 73 34 5f fd 45 ff 89 83 32 6f 4e 64 c9 c1 5d 94 4f 72 5a 14 99 f4 6e 24 85 c9 e9 bc d8 aa 66 
+knas_int: 9d a3 44 61 7 d3 92 55 55 ad a0 dd 6a d7 ef 21 
+knas_enc: d 87 3e d3 5f 30 b3 48 e8 e5 df d4 e 39 b0 96 
+mac 6b e7 ad 25 
+262421.549289 [NR_RRC] I deriving kRRCenc, kRRCint from KgNB=39 9e ba 53 5e 6a ac e1 19 44 bc 2c d3 0f 1e f4 17 11 d7 20 4a 04 29 3c 67 41 5a 29 2f 30 a6 51 
+262421.549325 [NR_RRC] I securityModeComplete payload: 2c 00 00 00 00 00 00 00 f0 08 02 b8 69 70 00 00 
+<UE-NR-Capability>
+    <accessStratumRelease><rel15/></accessStratumRelease>
+    <pdcp-Parameters>
+        <supportedROHC-Profiles>
+            <profile0x0000><false/></profile0x0000>
+            <profile0x0001><false/></profile0x0001>
+            <profile0x0002><false/></profile0x0002>
+            <profile0x0003><false/></profile0x0003>
+            <profile0x0004><false/></profile0x0004>
+            <profile0x0006><false/></profile0x0006>
+            <profile0x0101><false/></profile0x0101>
+            <profile0x0102><false/></profile0x0102>
+            <profile0x0103><false/></profile0x0103>
+            <profile0x0104><false/></profile0x0104>
+        </supportedROHC-Profiles>
+        <maxNumberROHC-ContextSessions><cs2/></maxNumberROHC-ContextSessions>
+    </pdcp-Parameters>
+    <phy-Parameters>
+    </phy-Parameters>
+    <rf-Parameters>
+        <supportedBandListNR>
+            <BandNR>
+                <bandNR>1</bandNR>
+            </BandNR>
+        </supportedBandListNR>
+    </rf-Parameters>
+</UE-NR-Capability>
+262421.554597 [PHY] I [RRC]UE NR Capability encoded, 10 bytes (86 bits)
+262421.554601 [NR_RRC] I UECapabilityInformation Encoded 106 bits (14 bytes)
+262421.560528 [NAS] I [UE 0] Received NAS_DOWNLINK_DATA_IND: length 46 , buffer 0x7069e012cbd0
+262421.560547 [NAS] I [UE] Received REGISTRATION ACCEPT message
+262421.560552 [NAS] W This NAS IEI (0x21) is not handled when extracting list of allowed NSSAI
+262421.560553 [NAS] W This NAS IEI (0x5e) is not handled when extracting list of allowed NSSAI
+262421.560557 [NAS] I Send NAS_UPLINK_DATA_REQ message(RegistrationComplete)
+262421.560561 [NAS] I Send NAS_UPLINK_DATA_REQ message(PduSessionEstablishRequest)
+262421.632856 [NR_PHY] I ============================================
+262421.632872 [NR_PHY] I [UE 0] Harq round stats for Downlink: 13/0/0
+262421.632874 [NR_PHY] I ============================================
+262421.762432 [NAS] I [UE 0] Received NAS_DOWNLINK_DATA_IND: length 51 , buffer 0x7069e011cdc0
+262421.762448 [NR_RRC] W unknown message type 84
+262421.778232 [NR_RRC] I radio Bearer Configuration is present
+262421.778705 [NR_PHY] I ============================================
+262421.778711 [NR_PHY] I [UE 0] Harq round stats for Downlink: 16/0/0
+262421.778712 [NR_PHY] I ============================================
+262421.780029 [PDCP] I added drb 1 to UE ID 0
+262421.780053 [SDAP] I Default DRB for the created SDAP entity: 1 
+262421.780056 [NR_RRC] I State = NR_RRC_CONNECTED
+262421.780152 [RLC] I Added srb 2 to UE 0
+262421.780161 [RLC] I Added drb 1 to UE 0
+262421.780162 [RLC] I Added DRB to UE 0
+262421.780164 [MAC] I [UE 0] Applying CellGroupConfig from gNodeB
+262421.780350 [NR_RRC] I Measurement Configuration is present
+262421.780357 [NR_RRC] I rrcReconfigurationComplete Encoded 10 bits (2 bytes)
+262421.780358 [NR_RRC] I  Logical Channel UL-DCCH (SRB1), Generating RRCReconfigurationComplete (bytes 2)
+262421.780358 [NAS] I [UE 0] Received NAS_CONN_ESTABLI_CNF: errCode 1, length 68
+262421.780408 [OIP] E Bringing interface DOWN for oaitun_ue1: ioctl call failed: 19, No such device
+262421.780413 [OIP] E Setting operation 35094 for oaitun_ue1: ioctl call failed: 1, Operation not permitted
+262421.780414 [OIP] E Interface oaitun_ue1 couldn't be configured (IPv4 10.45.0.36, IPv6 (null))
+RTNETLINK answers: Operation not permitted
+262421.923820 [NR_PHY] I ============================================
+262421.923831 [NR_PHY] I [UE 0] Harq round stats for Downlink: 17/0/0
+262421.923832 [NR_PHY] I ============================================
+262422.067023 [NR_PHY] I ============================================
+262422.067047 [NR_PHY] I [UE 0] Harq round stats for Downlink: 18/0/0
+262422.067049 [NR_PHY] I ============================================
+262422.211522 [NR_PHY] I ============================================
+262422.211537 [NR_PHY] I [UE 0] Harq round stats for Downlink: 18/0/0
+262422.211538 [NR_PHY] I ============================================
+262422.355375 [NR_PHY] I ============================================
+262422.355395 [NR_PHY] I [UE 0] Harq round stats for Downlink: 19/0/0
+262422.355396 [NR_PHY] I ============================================
+262422.499005 [NR_PHY] I ============================================
+262422.499019 [NR_PHY] I [UE 0] Harq round stats for Downlink: 20/0/0
+262422.499020 [NR_PHY] I ============================================
+262422.642077 [NR_PHY] I ============================================
+262422.642110 [NR_PHY] I [UE 0] Harq round stats for Downlink: 20/0/0
+262422.642111 [NR_PHY] I ============================================
+262422.787727 [NR_PHY] I ============================================
+262422.787740 [NR_PHY] I [UE 0] Harq round stats for Downlink: 21/0/0
+262422.787742 [NR_PHY] I ============================================
+262422.932683 [NR_PHY] I ============================================
+262422.932719 [NR_PHY] I [UE 0] Harq round stats for Downlink: 22/0/0
+262422.932721 [NR_PHY] I ============================================
+262423.077102 [NR_PHY] I ============================================
+262423.077113 [NR_PHY] I [UE 0] Harq round stats for Downlink: 22/0/0
+262423.077127 [NR_PHY] I ============================================
+262423.221692 [NR_PHY] I ============================================
+262423.221720 [NR_PHY] I [UE 0] Harq round stats for Downlink: 23/0/0
+262423.221721 [NR_PHY] I ============================================
+262423.366917 [NR_PHY] I ============================================
+262423.366930 [NR_PHY] I [UE 0] Harq round stats for Downlink: 24/0/0
+262423.366932 [NR_PHY] I ============================================
+262423.511496 [NR_PHY] I ============================================
+262423.511521 [NR_PHY] I [UE 0] Harq round stats for Downlink: 24/0/0
+262423.511523 [NR_PHY] I ============================================
+262423.656849 [NR_PHY] I ============================================
+262423.656865 [NR_PHY] I [UE 0] Harq round stats for Downlink: 25/0/0
+262423.656866 [NR_PHY] I ============================================
+262423.803264 [NR_PHY] I ============================================
+262423.803286 [NR_PHY] I [UE 0] Harq round stats for Downlink: 25/0/0
+262423.803287 [NR_PHY] I ============================================
+262423.948425 [NR_PHY] I ============================================
+262423.948447 [NR_PHY] I [UE 0] Harq round stats for Downlink: 26/0/0
+262423.948449 [NR_PHY] I ============================================
+262424.092538 [NR_PHY] I ============================================
+262424.092564 [NR_PHY] I [UE 0] Harq round stats for Downlink: 27/0/0
+262424.092566 [NR_PHY] I ============================================
+262424.236898 [NR_PHY] I ============================================
+262424.236912 [NR_PHY] I [UE 0] Harq round stats for Downlink: 27/0/0
+262424.236913 [NR_PHY] I ============================================
+262424.382202 [NR_PHY] I ============================================
+262424.382259 [NR_PHY] I [UE 0] Harq round stats for Downlink: 28/0/0
+262424.382261 [NR_PHY] I ============================================
+262424.526566 [NR_PHY] I ============================================
+262424.526582 [NR_PHY] I [UE 0] Harq round stats for Downlink: 29/0/0
+262424.526583 [NR_PHY] I ============================================
+262424.671155 [NR_PHY] I ============================================
+262424.671178 [NR_PHY] I [UE 0] Harq round stats for Downlink: 29/0/0
+262424.671179 [NR_PHY] I ============================================
+262424.815603 [NR_PHY] I ============================================
+262424.815620 [NR_PHY] I [UE 0] Harq round stats for Downlink: 30/0/0
+262424.815622 [NR_PHY] I ============================================
+262424.961137 [NR_PHY] I ============================================
+262424.961155 [NR_PHY] I [UE 0] Harq round stats for Downlink: 31/0/0
+262424.961156 [NR_PHY] I ============================================
+262425.105523 [NR_PHY] I ============================================
+262425.105541 [NR_PHY] I [UE 0] Harq round stats for Downlink: 31/0/0
+262425.105543 [NR_PHY] I ============================================
+262425.249531 [NR_PHY] I ============================================
+262425.249560 [NR_PHY] I [UE 0] Harq round stats for Downlink: 32/0/0
+262425.249561 [NR_PHY] I ============================================
+262425.394967 [NR_PHY] I ============================================
+262425.394985 [NR_PHY] I [UE 0] Harq round stats for Downlink: 33/0/0
+262425.394987 [NR_PHY] I ============================================
+262425.539207 [NR_PHY] I ============================================
+262425.539232 [NR_PHY] I [UE 0] Harq round stats for Downlink: 33/0/0
+262425.539233 [NR_PHY] I ============================================
+262425.684026 [NR_PHY] I ============================================
+262425.684044 [NR_PHY] I [UE 0] Harq round stats for Downlink: 34/0/0
+262425.684045 [NR_PHY] I ============================================
+262425.828887 [NR_PHY] I ============================================
+262425.828914 [NR_PHY] I [UE 0] Harq round stats for Downlink: 34/0/0
+262425.828915 [NR_PHY] I ============================================

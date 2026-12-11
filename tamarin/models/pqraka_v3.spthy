@@ -1,0 +1,903 @@
+theory PQRAKA_V3
+begin
+
+/* =====================================================================
+   PQ-R-AKA++ trace model, mechanical revision of pqraka_v4 per revised/SPEC.md.
+
+   REVIEW CORRECTIONS (relative to formal/pqraka_v4_revised.spthy):
+   C1 UEBoot(SUPI, msk0) is now emitted by the UE when it derives the root
+      (UE_Accept_Boot), not by the HN's challenge rule; the UE's bootstrap emits
+      UEBootSent(SUPI, ss) and the HN install records HNInstallSS(SUPI, ss).
+      Before, hn_install_authentic held vacuously and root_knowledge /
+      pcs_epoch_root talked about HN-side roots an adversary could own.
+   C2 HN_Confirm_Success_Ratchet no longer produces HN_St / HN_Sess: it used to
+      duplicate the subscriber's chain state on every ratchet session.
+   C3 UE_Accept_Ratchet has an empty conclusion and UE_Accept_Boot creates only
+      the chain state (it used to duplicate UE_St / UE_Sess, breaking erasure);
+      HN_Confirm_Success_Boot no longer opens an extra session at the root.
+   C5 The round nonce is renamed r -> rnd: Tamarin rejects R and r in one rule
+      ("variables with mismatching capitalization"), 17 well-formedness errors.
+   C7 The UL/DL envelopes no longer repeat R and rnd as plaintext fields: both
+      are already bound through the associated data h(<'ctx', ., R>) and the
+      envelope key, and the plaintext copy made Tamarin consider that an echoed
+      value could be a chain value (unbounded loop).
+   C8 R4 narrowed to what it needs: only AUTN (the one K-dependent challenge
+      value) is shielded; RAND and the round nonce are uniformly random and travel
+      in clear. A K-holding observer still cannot test anything without AUTN
+      (RES* is inside the UL envelope). This also removes the last loop source.
+   C9 At most two challenge rounds (paper §4.7): a failure in round 1 leads to
+      one re-challenge (same reaction for 0x01 and 0x02, R3); a failure in
+      round 2 ends the session. The unbounded re-challenge loop of the original
+      rules was both stronger than the spec and the last non-termination cause.
+   C10 The UE side is bounded the same way: a failed round-1 response moves the
+      UE to a round-2 session (UE_BootSess_R2 / UE_Sess_R2); a failure in round 2
+      ends it. Before, failure responses re-created the same session, an
+      unbounded backward loop for every lemma about UE sessions.
+   C11 The success payload carries a key confirmation of the session's chain
+      value, h(<'confUL', MSK_s', RES*>) (MSK_s' = the root about to be committed
+      at bootstrap, the chain state otherwise), instead of the bare RES*.
+      Without it hn_install_authentic is falsified with SK_HN (30-step trace,
+      results/tamarin/pqraka_pp_20261008_1514): an adversary holding SK_HN and
+      the SUPI relays the HN's challenge between its own forged bootstrap and
+      the UE's genuine one, re-wraps RES* under its own PRE, and makes the HN
+      commit a root Extract(ss_adv||K||RAND) the UE never derived (the UE then
+      rejects the DL confirmation: a desynchronisation, not a secrecy loss).
+      RES* is K-bound but not ss-bound; the confirmation binds both.
+   V3 FS-binding: K_SEAF = h(<'kfs', kdf(K, R, SN), MSK'>) with MSK' the chain value
+      the run confirms (root at bootstrap, chain state otherwise). Lemma kseaf_fs:
+      revealing K after the session does not expose its K_SEAF unless a chain
+      state or SK_HN is also revealed.
+   C4 Executability lemmas re-pinned to the new action placement; strict
+      no-rollback lemma (no exceptions) and the authenticity lemma restated.
+   The ratchet, restrictions and lemma set are retained; only bootstrap,
+   commit and Phase-3 message rules are revised.
+
+   v4 change: MSK_{i+1} = HKDF-Expand(MSK_i, "RATCHET") is modelled by the table
+   !Next(MSK_i, MSK_{i+1}) with fresh MSK_{i+1}, a restriction making the table a
+   function, and the adversary rule Adv_Ratchet (public forward evaluation). No
+   rule goes backwards (one-wayness). Terms stay flat, so the backward search
+   cannot descend ratchet(ratchet(...)) without bound, which is what kept every
+   chain lemma of v3 from terminating.
+
+   (v3 header follows)
+   PQ-R-AKA+ trace model, v3 (review rewrite of pqraka_v2_comprehensive).
+
+   Run:  tamarin-prover --prove pqraka_revised.spthy
+
+   Changes w.rnd.t. v2 (each one closes a gap listed in formal/README.md):
+   - HN chain state is ONE linear fact HN_St(SUPI, base, lastpid). A PID at
+     depth d is accepted iff it equals pid(ratchet^d(base)), and acceptance
+     replaces base by ratchet^d(base). This is exactly "invalidate every slot
+     <= d and reseed" and cannot leave stale slots behind (v2's Cache facts
+     did, which falsifies no_double_advance_same_pid; see
+     review/cache_replay_witness.py).
+   - Echo cache lives in HN_St (lastpid) instead of a separate fact.
+   - UE and HN each hold one linear chain per subscriber; bootstrap REPLACES
+     the chain (v2 kept every old epoch's St_HN/Cache alive forever).
+   - Compromise oracles: RevState (UE chain), RevK (long-term key),
+     RevSK (HN KEM key), RevSUPI (the SUPI is an identifier, not a credential;
+     IMSIs are routinely known to attackers).
+   - Phase 3 carries the 5G-AKA core abstractly: AUTN = <f1(K,R)>, RES* =
+     f2(K,R), K_SEAF = kdf(K,R,SNN). SQN is abstracted away (no sync-failure
+     semantics); see README for what that excludes.
+   - Serving network (AMF/SEAF) is a separate role connected to the HN over
+     an authentic+confidential channel (as in Basin et al. and the 5G-AKA-HPQC
+     ProVerif model), so K_SEAF delivery and SN agreement can be stated.
+   - Lemmas: executability per branch, SUPI secrecy, chain secrecy, backward
+     secrecy, bounded PCS, mutual authentication (non-injective and
+     injective), K_SEAF secrecy and agreement, replay freedom, and the
+     unauthenticated-bootstrap attack (P2) as an exists-trace lemma.
+   ===================================================================== */
+
+builtins: asymmetric-encryption, symmetric-encryption, hashing
+functions: f1/2, f2/2, kdf/3
+
+/* ---------------- secure SN<->HN channel (N12/N13, TLS in a real 5GC) ---
+   Modelled as one typed linear fact per message kind (AV_to_SN, Resp_to_HN,
+   Cont_to_SN): authentic and confidential, and no generic channel rule whose
+   message-polymorphic conclusion would be a source for every channel read. */
+
+/* ---------------- setup ---------------- */
+
+rule Setup_HN:
+  [ Fr(~skHN) ]
+  --[ OnlyOnce('HN') ]->
+  [ !HNSk($HN, ~skHN), !HNPk($HN, pk(~skHN)), Out(pk(~skHN)) ]
+
+rule Setup_Subscriber:
+  [ !HNPk(HN, pkHN), Fr(~SUPI), Fr(~K) ]
+  --[ SubSetup(~SUPI), SubKey(~SUPI, ~K) ]->
+  [ !Sub(~SUPI, ~K, HN),
+    HN_St(~SUPI, 'none', 'none', 'none') ] /* SUPI, epoch tag, base, lastpid */
+
+/* ---------------- the ratchet as a function table ---------------- */
+
+/* Keyed by subscriber: chains are never shared (roots are fresh per bootstrap),
+   and the key lets Tamarin see that immediately instead of unrolling another
+   subscriber's history that might pass through the same node. */
+rule Ratchet_Table:
+  [ !ChainNode(S, m), Fr(~m2) ]
+  --[ NextDef(m, ~m2), NodeOf(S, ~m2) ]->
+  [ !Next(S, m, ~m2), !ChainNode(S, ~m2) ]
+
+/* Anyone who knows a chain value can compute the next one (public HKDF). */
+rule Adv_Ratchet:
+  [ !Next(S, m, m2), In(m) ]
+  --[ AdvRatchet(m, m2) ]->
+  [ Out(m2) ]
+
+/* ---------------- compromise ---------------- */
+
+/* Every chain state is published once into a leak table; Reveal reads it.
+   Restriction `reveal_before_erasure` keeps the erase-on-ratchet semantics:
+   a state can be revealed only while it is still the UE's live state. */
+rule Reveal_UE_State:
+  [ !UE_Leak(SUPI, m) ] --[ RevState(SUPI, m) ]-> [ Out(m) ]
+
+rule Reveal_K:
+  [ !Sub(SUPI, K, HN) ] --[ RevK(SUPI) ]-> [ Out(K) ]
+
+rule Reveal_SUPI:
+  [ !Sub(SUPI, K, HN) ] --[ RevSUPI(SUPI) ]-> [ Out(SUPI) ]
+
+rule Reveal_SKHN:
+  [ !HNSk(HN, sk) ] --[ RevSK(HN) ]-> [ Out(sk) ]
+
+/* ---------------- Phase 1: epoch bootstrap ----------------
+   Revised SPEC / R1:
+   - the bootstrap carries the KEM ciphertext plus a PRE-protected SUPI;
+   - PRE is derived from ss only, so the SIDF can resolve the SUPI before it
+     knows the subscriber key K;
+   - the UE/HN keep ss+PRE only as pending Phase-3 material;
+   - no epoch root is installed at bootstrap and no generation counter/hint
+     is carried in the bootstrap message.
+
+   `senc(...)` is used as the model's AEAD constructor.  The protected
+   plaintext contains the scheme/AAD context, while the modelled shield
+   encryption key below includes the nonce inputs. */
+
+rule UE_Bootstrap:
+  let ct   = aenc(~ss, pkHN)
+      pre  = h(<'pre', ~ss>)
+      kenc = h(<'enc', pre>)
+  in
+  [ !Sub(SUPI, K, HN), !HNPk(HN, pkHN), Fr(~ss) ]
+  --[ SupiOut(SUPI), UEBootSent(SUPI, ~ss) ]->
+  [ Out(<'boot', '0x03', ct,
+        senc(<'0x03', SUPI, ct>, kenc)>),
+    UE_BootSess(SUPI, ~ss, pre) ]
+
+/* SIDF resolves the SUCI with PRE before the subscriber key is used.
+   Nothing is installed in HN_St yet. */
+rule HN_Bootstrap:
+  let ss   = adec(ct, sk)
+      pre  = h(<'pre', ss>)
+      kenc = h(<'enc', pre>)
+  in
+  [ !HNSk(HN, sk), !Sub(SUPI, K, HN),
+    In(<'boot', '0x03', ct,
+        senc(<'0x03', SUPI, ct>, kenc)>) ]
+  --[ HNBootRecv(SUPI, pre) ]->
+  [ HN_BootSess(SUPI, ss, pre) ]
+/* ---------------- Phase 2: steady-state ratchet ---------------- */
+
+rule UE_Ratchet:
+  [ UE_St(SUPI, ep, m), !Next(SUPI, m, m2) ]
+  --[ UERatchet(SUPI, m, m2), UEState(SUPI, ep, m2), Secret(SUPI, m2), NotNone(m), Erased(SUPI, m), SupiOut(SUPI) ]->
+  [ UE_St(SUPI, ep, m2), UE_Sess(SUPI, ep, m2), !UE_Leak(SUPI, m2),
+    Out(<'rat', h(<'pid', m2>), senc(SUPI, h(<'enc', m2>))>) ]
+
+/* Forward window, depth 1..3 (spec: 50). One rule per depth; each consumes
+   the whole HN_St, so every slot <= d is invalidated by construction. */
+rule HN_Accept_D1:
+  [ HN_St(SUPI, ep, b, lp), !Next(SUPI, b, m1), In(<'rat', h(<'pid', m1>), senc(SUPI, h(<'enc', m1>))>) ]
+  --[ HNAdvance(SUPI, b, m1, h(<'pid', m1>)), NotNone(b) ]->
+  [ HN_St(SUPI, ep, m1, h(<'pid', m1>)), HN_Sess(SUPI, ep, m1, 'committed') ]
+
+rule HN_Accept_D2:
+  [ HN_St(SUPI, ep, b, lp), !Next(SUPI, b, m1), !Next(SUPI, m1, m2), In(<'rat', h(<'pid', m2>), senc(SUPI, h(<'enc', m2>))>) ]
+  --[ HNAdvance(SUPI, b, m2, h(<'pid', m2>)), NotNone(b) ]->
+  [ HN_St(SUPI, ep, m2, h(<'pid', m2>)), HN_Sess(SUPI, ep, m2, 'committed') ]
+
+rule HN_Accept_D3:
+  [ HN_St(SUPI, ep, b, lp), !Next(SUPI, b, m1), !Next(SUPI, m1, m2), !Next(SUPI, m2, m3), In(<'rat', h(<'pid', m3>), senc(SUPI, h(<'enc', m3>))>) ]
+  --[ HNAdvance(SUPI, b, m3, h(<'pid', m3>)), NotNone(b) ]->
+  [ HN_St(SUPI, ep, m3, h(<'pid', m3>)), HN_Sess(SUPI, ep, m3, 'committed') ]
+
+#ifdef DEPTH5
+/* -DDEPTH5: window depth 5, to check that the window-dependent results do not
+   depend on the depth (implementation: 50). */
+rule HN_Accept_D4:
+  [ HN_St(SUPI, ep, b, lp), !Next(SUPI, b, m1), !Next(SUPI, m1, m2), !Next(SUPI, m2, m3), !Next(SUPI, m3, m4),
+    In(<'rat', h(<'pid', m4>), senc(SUPI, h(<'enc', m4>))>) ]
+  --[ HNAdvance(SUPI, b, m4, h(<'pid', m4>)), NotNone(b) ]->
+  [ HN_St(SUPI, ep, m4, h(<'pid', m4>)), HN_Sess(SUPI, ep, m4, 'committed') ]
+
+rule HN_Accept_D5:
+  [ HN_St(SUPI, ep, b, lp), !Next(SUPI, b, m1), !Next(SUPI, m1, m2), !Next(SUPI, m2, m3), !Next(SUPI, m3, m4),
+    !Next(SUPI, m4, m5), In(<'rat', h(<'pid', m5>), senc(SUPI, h(<'enc', m5>))>) ]
+  --[ HNAdvance(SUPI, b, m5, h(<'pid', m5>)), NotNone(b) ]->
+  [ HN_St(SUPI, ep, m5, h(<'pid', m5>)), HN_Sess(SUPI, ep, m5, 'committed') ]
+#endif
+
+/* Echo cache: a duplicate of the last consumed PID is answered without any
+   advance and without a new Phase-3 session. */
+rule HN_Echo:
+  [ HN_St(SUPI, ep, b, lp), In(<'rat', lp, x>) ]
+  --[ EchoResend(SUPI, lp), NotNone(lp) ]->
+  [ HN_St(SUPI, ep, b, lp), Out(<'echo', lp>) ]
+
+/* ---------------- Phase 3: challenge-response in the Shield envelope ----
+   Revised SPEC / R2-R4:
+   - RAND/AUTN is carried only inside a shielded DL challenge;
+   - the challenge, UL response and DL confirmation are context-bound to the
+     Phase-3 session;
+   - distinct challenge rounds use a fresh rnd and therefore distinct nonces;
+   - 0x01 (sync failure) and 0x02 (MAC failure) are both wrapped in the same
+     response envelope and both cause the HN to issue another fresh challenge.
+
+   We model HKDF expansions with domain-separated hashes:
+     SHIELD-CH, SHIELD-UL, SHIELD-DL, CTX, NONCE and PAD. */
+
+rule HN_Challenge_Boot:
+  let msk0 = h(<'msk0', ss, K, ~R>)
+      ctx  = h(<'ctx', pre>)
+      autn = f1(K, ~R)
+      c    = <~R, ~rnd, senc(<'chal', autn, ctx>,
+                   h(<'shCH', pre>))>
+  in
+  [ HN_BootSess(SUPI, ss, pre), !Sub(SUPI, K, HN), Fr(~R), Fr(~rnd) ]
+  --[ ChalSent(SUPI, ~R, msk0), ShieldKey(SUPI, ~R, pre), ShieldKeyBoot(SUPI, ~R, ss) ]->
+  [ AV_to_SN(HN, $SN, ~R, c, h(f2(K, ~R))),
+    HN_Wait_Boot(SUPI, ss, pre, msk0, ~R, ~rnd, autn, $SN, 'r1') ]
+
+rule HN_Challenge_Boot_R2:
+  let msk0 = h(<'msk0', ss, K, ~R>)
+      ctx  = h(<'ctx', pre>)
+      autn = f1(K, ~R)
+      c    = <~R, ~rnd, senc(<'chal', autn, ctx>,
+                   h(<'shCH', pre>))>
+  in
+  [ HN_BootSess_R2(SUPI, ss, pre), !Sub(SUPI, K, HN), Fr(~R), Fr(~rnd) ]
+  --[ ChalSent(SUPI, ~R, msk0), ShieldKey(SUPI, ~R, pre), ShieldKeyBoot(SUPI, ~R, ss) ]->
+  [ AV_to_SN(HN, $SN, ~R, c, h(f2(K, ~R))),
+    HN_Wait_Boot(SUPI, ss, pre, msk0, ~R, ~rnd, autn, $SN, 'r2') ]
+
+
+rule HN_Challenge_Ratchet:
+  let ctx  = h(<'ctx', m>)
+      autn = f1(K, ~R)
+      c    = <~R, ~rnd, senc(<'chal', autn, ctx>,
+                   h(<'shCH', m>))>
+  in
+  [ HN_Sess(SUPI, ep, m, 'committed'), !Sub(SUPI, K, HN), Fr(~R), Fr(~rnd) ]
+  --[ ChalSent(SUPI, ~R, m), ShieldKey(SUPI, ~R, m), ShieldKeyRat(SUPI, ~R, m) ]->
+  [ AV_to_SN(HN, $SN, ~R, c, h(f2(K, ~R))),
+    HN_Wait_Rat(SUPI, ep, m, ~R, ~rnd, autn, $SN, 'r1') ]
+
+rule HN_Challenge_Ratchet_R2:
+  let ctx  = h(<'ctx', m>)
+      autn = f1(K, ~R)
+      c    = <~R, ~rnd, senc(<'chal', autn, ctx>,
+                   h(<'shCH', m>))>
+  in
+  [ HN_Sess_R2(SUPI, ep, m), !Sub(SUPI, K, HN), Fr(~R), Fr(~rnd) ]
+  --[ ChalSent(SUPI, ~R, m), ShieldKey(SUPI, ~R, m), ShieldKeyRat(SUPI, ~R, m) ]->
+  [ AV_to_SN(HN, $SN, ~R, c, h(f2(K, ~R))),
+    HN_Wait_Rat(SUPI, ep, m, ~R, ~rnd, autn, $SN, 'r2') ]
+
+
+rule SN_Relay_Challenge:
+  [ AV_to_SN(HN, SN, R, c, hxres) ]
+  --[ SNRelay(SN, R) ]->
+  [ Out(<'chal', c>), SN_Wait(SN, HN, R, hxres) ]
+
+/* Bootstrap UE response: the Phase-3 session key material is PRE, but the
+   committed epoch root is only derived from ss || K || RAND and installed
+   after successful AKA. */
+rule UE_Respond_OK_Boot:
+  let res  = f2(K, R)
+      msk0 = h(<'msk0', ss, K, R>)
+      aad  = h(<'ctx', pre, R>)
+      env  = senc(<'0x00', h(<'confUL', msk0, res>), aad>,
+                   h(<'shUL', pre, rnd, R, autn>))
+  in
+  [ UE_BootSess(SUPI, ss, pre), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', pre>)>,
+             h(<'shCH', pre>))>>) ]
+  --[ Running_UE(SUPI, HN, R, msk0), UEResp(SUPI, R, msk0, '0x00') ]->
+  [ Out(<'resp', env>),
+    UE_Wait_Boot(SUPI, ss, pre, msk0, R, rnd, autn, HN) ]
+
+rule UE_Respond_MACFAIL_Boot:
+  let msk0  = h(<'msk0', ss, K, R>)
+      pad   = h(<'pad', h(<'shUL', pre>), R, autn>)
+      aad   = h(<'ctx', pre, R>)
+      env   = senc(<'0x02', pad, aad>,
+                    h(<'shUL', pre, rnd, R, autn>))
+  in
+  [ UE_BootSess(SUPI, ss, pre), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', pre>)>,
+             h(<'shCH', pre>))>>) ]
+  --[ UEResp(SUPI, R, msk0, '0x02'), Neq(autn, f1(K, R)) ]->
+  [ Out(<'resp', env>), UE_BootSess_R2(SUPI, ss, pre) ]
+
+rule UE_Respond_SYNCFAIL_Boot:
+  let msk0  = h(<'msk0', ss, K, R>)
+      aad   = h(<'ctx', pre, R>)
+      env   = senc(<'0x01', ~auts, aad>,
+                    h(<'shUL', pre, rnd, R, autn>))
+  in
+  [ UE_BootSess(SUPI, ss, pre), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', pre>)>,
+             h(<'shCH', pre>))>>), Fr(~auts) ]
+  --[ UEResp(SUPI, R, msk0, '0x01') ]->
+  [ Out(<'resp', env>), UE_BootSess_R2(SUPI, ss, pre) ]
+
+/* C10: round-2 UE responses (paper §4.7: at most two rounds). */
+rule UE_Respond_OK_Boot_R2:
+  let res  = f2(K, R)
+      msk0 = h(<'msk0', ss, K, R>)
+      aad  = h(<'ctx', pre, R>)
+      env  = senc(<'0x00', h(<'confUL', msk0, res>), aad>,
+                   h(<'shUL', pre, rnd, R, autn>))
+  in
+  [ UE_BootSess_R2(SUPI, ss, pre), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', pre>)>,
+             h(<'shCH', pre>))>>) ]
+  --[ Running_UE(SUPI, HN, R, msk0), UEResp(SUPI, R, msk0, '0x00') ]->
+  [ Out(<'resp', env>),
+    UE_Wait_Boot(SUPI, ss, pre, msk0, R, rnd, autn, HN) ]
+
+
+rule UE_Respond_MACFAIL_Boot_R2:
+  let msk0  = h(<'msk0', ss, K, R>)
+      pad   = h(<'pad', h(<'shUL', pre>), R, autn>)
+      aad   = h(<'ctx', pre, R>)
+      env   = senc(<'0x02', pad, aad>,
+                    h(<'shUL', pre, rnd, R, autn>))
+  in
+  [ UE_BootSess_R2(SUPI, ss, pre), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', pre>)>,
+             h(<'shCH', pre>))>>) ]
+  --[ UEResp(SUPI, R, msk0, '0x02'), Neq(autn, f1(K, R)) ]->
+  [ Out(<'resp', env>) ]
+
+
+rule UE_Respond_SYNCFAIL_Boot_R2:
+  let msk0  = h(<'msk0', ss, K, R>)
+      aad   = h(<'ctx', pre, R>)
+      env   = senc(<'0x01', ~auts, aad>,
+                    h(<'shUL', pre, rnd, R, autn>))
+  in
+  [ UE_BootSess_R2(SUPI, ss, pre), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', pre>)>,
+             h(<'shCH', pre>))>>), Fr(~auts) ]
+  --[ UEResp(SUPI, R, msk0, '0x01') ]->
+  [ Out(<'resp', env>) ]
+
+
+rule UE_Respond_OK_Ratchet_R2:
+  let aad  = h(<'ctx', m, R>)
+      env  = senc(<'0x00', h(<'confUL', m, f2(K, R)>), aad>,
+                  h(<'shUL', m, rnd, R, autn>))
+  in
+  [ UE_Sess_R2(SUPI, ep, m), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', m>)>,
+             h(<'shCH', m>))>>) ]
+  --[ Running_UE(SUPI, HN, R, m), UEResp(SUPI, R, m, '0x00') ]->
+  [ Out(<'resp', env>), UE_Wait_Rat(SUPI, ep, m, R, rnd, autn, HN) ]
+
+
+rule UE_Respond_MACFAIL_Ratchet_R2:
+  let aad   = h(<'ctx', m, R>)
+      pad   = h(<'pad', h(<'shUL', m>), R, autn>)
+      env   = senc(<'0x02', pad, aad>,
+                    h(<'shUL', m, rnd, R, autn>))
+  in
+  [ UE_Sess_R2(SUPI, ep, m), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', m>)>,
+             h(<'shCH', m>))>>) ]
+  --[ UEResp(SUPI, R, m, '0x02'), Neq(autn, f1(K, R)) ]->
+  [ Out(<'resp', env>) ]
+
+
+rule UE_Respond_SYNCFAIL_Ratchet_R2:
+  let aad   = h(<'ctx', m, R>)
+      env   = senc(<'0x01', ~auts, aad>,
+                    h(<'shUL', m, rnd, R, autn>))
+  in
+  [ UE_Sess_R2(SUPI, ep, m), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', m>)>,
+             h(<'shCH', m>))>>), Fr(~auts) ]
+  --[ UEResp(SUPI, R, m, '0x01') ]->
+  [ Out(<'resp', env>) ]
+
+
+/* The AMF cannot open the envelope (no HXRES* check any more): it forwards. */
+rule SN_Forward_Response:
+  [ SN_Wait(SN, HN, R, hxres), In(<'resp', c>) ]
+  --[ SNForward(SN, R) ]->
+  [ Resp_to_HN(SN, HN, R, c), SN_Wait2(SN, HN, R) ]
+
+/* Bootstrap success is the commit point.  The new root depends on the fresh
+   HN challenge RAND and is installed only after a valid AKA response. */
+rule HN_Confirm_Success_Boot:
+  let msk0 = h(<'msk0', ss, K, R>)
+      kseaf = h(<'kfs', kdf(K, R, SN), msk0>)
+      aad   = h(<'ctx', pre, R>)
+      envk  = h(<'shUL', pre, rnd, R, autn>)
+      dlkey = h(<'shDL', pre, rnd, R, autn>)
+      denv  = senc(<'0x00', h(<'conf', K, R, msk0>), aad>,
+                    dlkey)
+  in
+  [ HN_Wait_Boot(SUPI, ss, pre, msk0, R, rnd, autn, SN, rd),
+    HN_St(SUPI, ep_old, b, lp), !Sub(SUPI, K, HN),
+    Resp_to_HN(SN, HN, R,
+      senc(<'0x00', h(<'confUL', msk0, f2(K, R)>), aad>, envk)) ]
+  --[ Commit_HN(SUPI, HN, R, msk0), HNConfirm(SUPI, R, msk0),
+      HNInstall(SUPI, msk0), HNInstallSS(SUPI, ss), HNPrev(SUPI, b), NodeOf(SUPI, msk0) ]->
+  [ HN_St(SUPI, msk0, msk0, 'none'),
+    !ChainNode(SUPI, msk0),
+    Cont_to_SN(HN, SN, R, SUPI, kseaf, denv) ]
+
+/* R3: both failure statuses cause the HN to start a fresh challenge round.
+   For 0x01 AUTS is internal; for 0x02 the payload is simply discarded. */
+rule HN_Rechallenge_Boot_MACFAIL:
+  let msk0 = h(<'msk0', ss, K, R>)
+      aad  = h(<'ctx', pre, R>)
+      envk = h(<'shUL', pre, rnd, R, autn>)
+  in
+  [ HN_Wait_Boot(SUPI, ss, pre, msk0, R, rnd, autn, SN, 'r1'),
+    !Sub(SUPI, K, HN),
+    Resp_to_HN(SN, HN, R,
+      senc(<'0x02', h(<'pad', h(<'shUL', pre>), R, autn>), aad>, envk)) ]
+  --[ ]->
+  [ HN_BootSess_R2(SUPI, ss, pre) ]
+
+rule HN_Rechallenge_Boot_SYNCFAIL:
+  let msk0 = h(<'msk0', ss, K, R>)
+      aad  = h(<'ctx', pre, R>)
+      envk = h(<'shUL', pre, rnd, R, autn>)
+  in
+  [ HN_Wait_Boot(SUPI, ss, pre, msk0, R, rnd, autn, SN, 'r1'),
+    !Sub(SUPI, K, HN),
+    Resp_to_HN(SN, HN, R,
+      senc(<'0x01', auts, aad>, envk)) ]
+  --[ ]->
+  [ HN_BootSess_R2(SUPI, ss, pre) ]
+
+/* Ratchet-side successful response. */
+rule UE_Respond_OK_Ratchet:
+  let aad  = h(<'ctx', m, R>)
+      env  = senc(<'0x00', h(<'confUL', m, f2(K, R)>), aad>,
+                  h(<'shUL', m, rnd, R, autn>))
+  in
+  [ UE_Sess(SUPI, ep, m), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', m>)>,
+             h(<'shCH', m>))>>) ]
+  --[ Running_UE(SUPI, HN, R, m), UEResp(SUPI, R, m, '0x00') ]->
+  [ Out(<'resp', env>), UE_Wait_Rat(SUPI, ep, m, R, rnd, autn, HN) ]
+
+rule UE_Respond_MACFAIL_Ratchet:
+  let aad   = h(<'ctx', m, R>)
+      pad   = h(<'pad', h(<'shUL', m>), R, autn>)
+      env   = senc(<'0x02', pad, aad>,
+                    h(<'shUL', m, rnd, R, autn>))
+  in
+  [ UE_Sess(SUPI, ep, m), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', m>)>,
+             h(<'shCH', m>))>>) ]
+  --[ UEResp(SUPI, R, m, '0x02'), Neq(autn, f1(K, R)) ]->
+  [ Out(<'resp', env>), UE_Sess_R2(SUPI, ep, m) ]
+
+rule UE_Respond_SYNCFAIL_Ratchet:
+  let aad   = h(<'ctx', m, R>)
+      env   = senc(<'0x01', ~auts, aad>,
+                    h(<'shUL', m, rnd, R, autn>))
+  in
+  [ UE_Sess(SUPI, ep, m), !Sub(SUPI, K, HN),
+    In(<'chal',
+        <R, rnd, senc(<'chal', autn, h(<'ctx', m>)>,
+             h(<'shCH', m>))>>), Fr(~auts) ]
+  --[ UEResp(SUPI, R, m, '0x01') ]->
+  [ Out(<'resp', env>), UE_Sess_R2(SUPI, ep, m) ]
+
+rule HN_Confirm_Success_Ratchet:
+  let kseaf = h(<'kfs', kdf(K, R, SN), m>)
+      aad   = h(<'ctx', m, R>)
+      envk  = h(<'shUL', m, rnd, R, autn>)
+      denv  = senc(<'0x00', h(<'conf', K, R, m>), aad>,
+                    h(<'shDL', m, rnd, R, autn>))
+  in
+  [ HN_Wait_Rat(SUPI, ep, m, R, rnd, autn, SN, rd), !Sub(SUPI, K, HN),
+    Resp_to_HN(SN, HN, R,
+      senc(<'0x00', h(<'confUL', m, f2(K, R)>), aad>, envk)) ]
+  --[ Commit_HN(SUPI, HN, R, m), HNConfirm(SUPI, R, m) ]->
+  [ Cont_to_SN(HN, SN, R, SUPI, kseaf, denv) ]
+
+rule HN_Rechallenge_Ratchet_MACFAIL:
+  let aad  = h(<'ctx', m, R>)
+      envk = h(<'shUL', m, rnd, R, autn>)
+  in
+  [ HN_Wait_Rat(SUPI, ep, m, R, rnd, autn, SN, 'r1'), !Sub(SUPI, K, HN),
+    Resp_to_HN(SN, HN, R,
+      senc(<'0x02', h(<'pad', h(<'shUL', m>), R, autn>), aad>, envk)) ]
+  --[ ]->
+  [ HN_Sess_R2(SUPI, ep, m) ]
+
+rule HN_Rechallenge_Ratchet_SYNCFAIL:
+  let aad  = h(<'ctx', m, R>)
+      envk = h(<'shUL', m, rnd, R, autn>)
+  in
+  [ HN_Wait_Rat(SUPI, ep, m, R, rnd, autn, SN, 'r1'), !Sub(SUPI, K, HN),
+    Resp_to_HN(SN, HN, R,
+      senc(<'0x01', auts, aad>, envk)) ]
+  --[ ]->
+  [ HN_Sess_R2(SUPI, ep, m) ]
+
+rule SN_Deliver_Continuation:
+  [ SN_Wait2(SN, HN, R), Cont_to_SN(HN, SN, R, SUPI, kseaf, env) ]
+  --[ Commit_SN(SN, SUPI, kseaf), SecretKseaf(kseaf) ]->
+  [ Out(<'cont', env>) ]
+
+/* Bootstrap UE commit: only after the HN's successful confirmation. */
+rule UE_Accept_Boot:
+  let msk0 = h(<'msk0', ss, K, R>)
+      kseaf = h(<'kfs', kdf(K, R, $SN), msk0>)
+      aad   = h(<'ctx', pre, R>)
+  in
+  [ UE_Wait_Boot(SUPI, ss, pre, msk0, R, rnd, autn, HN),
+    !Sub(SUPI, K, HN),
+    In(<'cont',
+      senc(<'0x00', h(<'conf', K, R, msk0>), aad>,
+           h(<'shDL', pre, rnd, R, autn>))>) ]
+  --[ Commit_UE(SUPI, HN, R, msk0), UEAccept(SUPI, R, msk0),
+      UEKey(SUPI, $SN, kseaf), UEBoot(SUPI, msk0), UEState(SUPI, msk0, msk0),
+      Secret(SUPI, msk0), NodeOf(SUPI, msk0) ]->
+  [ UE_St(SUPI, msk0, msk0), !UE_Leak(SUPI, msk0), !ChainNode(SUPI, msk0) ]
+
+rule UE_Accept_Ratchet:
+  let kseaf = h(<'kfs', kdf(K, R, $SN), m>)
+      aad   = h(<'ctx', m, R>)
+  in
+  [ UE_Wait_Rat(SUPI, ep, m, R, rnd, autn, HN), !Sub(SUPI, K, HN),
+    In(<'cont',
+      senc(<'0x00', h(<'conf', K, R, m>), aad>,
+           h(<'shDL', m, rnd, R, autn>))>) ]
+  --[ Commit_UE(SUPI, HN, R, m), UEAccept(SUPI, R, m),
+      UEKey(SUPI, $SN, kseaf) ]->
+  [ ]
+/* ---------------- restrictions ---------------- */
+
+restriction Neq:   "All a b #i. Neq(a, b)@i ==> not (a = b)"
+restriction next_functional:
+  "All m a b #i #j. NextDef(m, a)@i & NextDef(m, b)@j ==> #i = #j"
+
+restriction reveal_before_erasure:
+  "All S m #r #e. RevState(S, m)@r & Erased(S, m)@e ==> #r < #e"
+
+restriction OnlyOnce: "All x #i #j. OnlyOnce(x)@i & OnlyOnce(x)@j ==> #i = #j"
+restriction NotNone: "All x #i. NotNone(x)@i ==> not (x = 'none')"
+
+/* Typing (sources) lemma: the plaintext of every senc(SUPI, ...) the UE sends
+   is a SUPI created by Setup_Subscriber. Without it, Tamarin considers that
+   decrypting a SUCI could yield a chain value, which needs the next chain key,
+   and so on: the unbounded loop that blocked every chain lemma. */
+lemma supi_origin [sources]:
+  "All S #i. SupiOut(S)@i ==> Ex #j. SubSetup(S)@j & #j < #i"
+
+/* =====================================================================
+   SANITY (exists-trace)
+   ===================================================================== */
+
+/* Executability lemmas pin the chain shape (bootstrap root m0, then ratchet(m0)).
+   Unpinned versions let the backward search descend ratchet^n(...) forever. */
+lemma exec_bootstrap_then_success: exists-trace
+  "Ex S ss m0 R #a #j #k. UEBootSent(S, ss)@a & HNConfirm(S, R, m0)@j
+     & UEAccept(S, R, m0)@k & UEBoot(S, m0)@k
+     & (All b0 #h. HNPrev(S, b0)@h ==> b0 = 'none')
+     & #a < #j & #j < #k
+     & not (Ex x #r. RevState(S, x)@r) & not (Ex #r. RevK(S)@r)
+     & not (Ex H #r. RevSK(H)@r) & not (Ex #r. RevSUPI(S)@r)"
+
+lemma exec_ratchet_then_success [hide_lemma=node_secrecy]: exists-trace
+  "Ex S HN m0 m1 R0 R #b #c #n #u #i #x #j #k.
+       HNConfirm(S, R0, m0)@c & UEBoot(S, m0)@b
+     & (All b0 #h. HNPrev(S, b0)@h ==> b0 = 'none') & NextDef(m0, m1)@n
+     & UERatchet(S, m0, m1)@u & HNAdvance(S, m0, m1, h(<'pid', m1>))@i
+     & Running_UE(S, HN, R, m1)@x & UEResp(S, R, m1, '0x00')@x
+     & HNConfirm(S, R, m1)@j & UEAccept(S, R, m1)@k
+     & #c < #b & #b < #u & #u < #i & #i < #x & #x < #j & #j < #k
+     & not (Ex x #r. RevState(S, x)@r) & not (Ex #r. RevK(S)@r)
+     & not (Ex H #r. RevSK(H)@r) & not (Ex #r. RevSUPI(S)@r)"
+
+lemma exec_depth3: exists-trace
+  "Ex S m0 m1 m2 m3 R0 #b #c #n1 #n2 #n3 #i.
+       HNConfirm(S, R0, m0)@c & UEBoot(S, m0)@b
+     & (All b0 #h. HNPrev(S, b0)@h ==> b0 = 'none')
+     & NextDef(m0, m1)@n1 & NextDef(m1, m2)@n2 & NextDef(m2, m3)@n3
+     & HNAdvance(S, m0, m3, h(<'pid', m3>))@i
+     & #c < #b & #b < #i
+     & not (Ex x #r. RevState(S, x)@r) & not (Ex #r. RevK(S)@r)
+     & not (Ex H #r. RevSK(H)@r) & not (Ex #r. RevSUPI(S)@r)"
+
+lemma exec_macfail_branch: exists-trace
+  "Ex S R m #i. UEResp(S, R, m, '0x02')@i"
+
+/* =====================================================================
+   SECRECY
+   ===================================================================== */
+
+/* ---- helper lemmas for the hash-chain (proved first, then reused) ---- */
+
+/* H1: a chain successor is a fresh name that only Adv_Ratchet or a reveal ever
+   outputs, so knowing it needs its predecessor first, or a direct reveal. */
+lemma ratchet_step_knowledge [reuse]:
+  "All m m2 #i #k. NextDef(m, m2)@i & K(m2)@k ==>
+       (Ex #k2. K(m)@k2 & #k2 < #k) | (Ex S #r. RevState(S, m2)@r)"
+
+/* H0: the UE's bootstrap secret ss only ever leaves the UE inside the KEM
+   ciphertext, so knowing it requires the HN's KEM secret key. */
+lemma boot_ss_secrecy [reuse]:
+  "All S ss #i #k. UEBootSent(S, ss)@i & K(ss)@k ==> Ex H #r. RevSK(H)@r"
+
+/* H1a: every UE epoch root is h(<'msk0', ss, K, R>) for an ss from that UE's
+   own bootstrap. */
+lemma ue_boot_origin [use_induction, reuse]:
+  "All S r #i. UEBoot(S, r)@i ==>
+     Ex ss K R #j. UEBootSent(S, ss)@j & #j < #i & r = h(<'msk0', ss, K, R>)"
+
+/* H1b: such a root is known only after its reveal or with SK_HN (via H0). */
+lemma root_knowledge_ss [reuse]:
+  "All S ss K R #i #k. UEBootSent(S, ss)@i & K(h(<'msk0', ss, K, R>))@k ==>
+       (Ex #j. RevState(S, h(<'msk0', ss, K, R>))@j) | (Ex H #j. RevSK(H)@j)"
+
+/* H2: a UE epoch root needs a reveal of that root, or the HN KEM key. */
+lemma root_knowledge [reuse]:
+  "All S r #i #k. UEBoot(S, r)@i & K(r)@k ==>
+       (Ex #j. RevState(S, r)@j) | (Ex H #j. RevSK(H)@j)"
+
+/* H4: every UE ratchet step is an entry of the (functional) ratchet table. */
+lemma ue_ratchet_is_table [reuse]:
+  "All S m m2 #i. UERatchet(S, m, m2)@i ==> Ex #j. NextDef(m, m2)@j & #j < #i"
+
+/* H3 (proved, deliberately not [reuse]: reusing it unrolls the chain forever):
+   every UE ratchet starts from an epoch root or an earlier UE ratchet output. */
+lemma ue_pred:
+  "All S m m2 #i. UERatchet(S, m, m2)@i ==>
+       (Ex #j. UEBoot(S, m)@j & #j < #i) | (Ex m0 #j. UERatchet(S, m0, m)@j & #j < #i)"
+
+/* Chain secrecy, step form, by induction along the ratchet:
+   K(m2) needs K(m) earlier (H1) or a reveal; m is a root (H2) or an earlier
+   ratchet output (induction hypothesis). */
+lemma chain_secrecy_step [use_induction, reuse]:
+  "All S m m2 #i #k. UERatchet(S, m, m2)@i & K(m2)@k ==>
+       (Ex x #r. RevState(S, x)@r) | (Ex H #r. RevSK(H)@r)"
+
+/* Chain secrecy for every UE chain value (root or ratchet output). */
+lemma chain_secrecy [reuse]:
+  "All S m #i #k. Secret(S, m)@i & K(m)@k ==>
+       (Ex x #r. RevState(S, x)@r) | (Ex H #r. RevSK(H)@r)"
+
+/* ---- v3 helpers for the authentication and backward-secrecy lemmas ----
+   Each states once a fact that the backward search otherwise re-derives on
+   every branch by unrolling the chain. */
+
+/* H5: K is known only after its reveal (it is never sent). */
+lemma key_secrecy [reuse]:
+  "All S K #i #k. SubKey(S, K)@i & K(K)@k ==> Ex #r. RevK(S)@r"
+
+/* H6: the UE's confirmation value binds (m, RES*); the adversary has it only
+   from the UE's own response for that (R, m), or by computing RES* from K. */
+lemma confUL_origin [reuse]:
+  "All S K m R #i #k. SubKey(S, K)@i & K(h(<'confUL', m, f2(K, R)>))@k ==>
+       (Ex HN #j. Running_UE(S, HN, R, m)@j & #j < #k) | (Ex #r. RevK(S)@r)"
+
+/* H7: the HN's confirmation value binds (K, R, m); the adversary has it only
+   from the HN's continuation for that (R, m), or by computing it from K. */
+lemma conf_origin [reuse]:
+  "All S K R m #i #k. SubKey(S, K)@i & K(h(<'conf', K, R, m>))@k ==>
+       (Ex #j. HNConfirm(S, R, m)@j & #j < #k) | (Ex #r. RevK(S)@r)"
+
+/* H8: within an epoch, every UE state is the root or the ratchet successor of
+   an earlier state of the same epoch. */
+/* Reused only for backward_secrecy (-DBWS): reused everywhere, it splits every
+   UE state into "root or successor" and unrolls the chain backwards. */
+#ifdef BWS
+lemma ue_state_pred [use_induction, reuse]:
+  "All S ep m2 #i. UEState(S, ep, m2)@i ==>
+       (UEBoot(S, m2)@i & ep = m2)
+     | (Ex m #j. UEState(S, ep, m)@j & UERatchet(S, m, m2)@i & #j < #i)"
+#else
+lemma ue_state_pred [use_induction]:
+  "All S ep m2 #i. UEState(S, ep, m2)@i ==>
+       (UEBoot(S, m2)@i & ep = m2)
+     | (Ex m #j. UEState(S, ep, m)@j & UERatchet(S, m, m2)@i & #j < #i)"
+#endif
+
+/* H9: secrecy of EVERY chain node, the home network's included (roots installed
+   by the HN and every ratchet-table successor). The HN installs a root from an
+   adversary's own bootstrap only if K was revealed before (hn_install_authentic),
+   hence the temporal exception, which is what forward secrecy needs. */
+lemma node_secrecy [use_induction, reuse]:
+  "All S m #i #k. NodeOf(S, m)@i & K(m)@k ==>
+       (Ex y #r. RevState(S, y)@r) | (Ex H #r. RevSK(H)@r)
+     | (Ex #r. RevK(S)@r & #r < #i)"
+
+/* SUPI confidentiality: needs neither SK_HN nor any UE chain state leaked. */
+lemma supi_secrecy:
+  "All S #i #k. SubSetup(S)@i & K(S)@k ==>
+       (Ex #r. RevSUPI(S)@r)
+     | (Ex HN #r. RevSK(HN)@r)
+     | (Ex x #r. RevState(S, x)@r)"
+
+/* Backward secrecy (Thm 7.4): knowing m requires revealing a state of the SAME
+   epoch that was created no later than m, or SK_HN. Revealing later states
+   never helps. */
+lemma backward_secrecy [use_induction]:
+  "All S ep m #i #k. UEState(S, ep, m)@i & K(m)@k ==>
+       (Ex x #j #r. UEState(S, ep, x)@j & RevState(S, x)@r & (#j < #i | #j = #i))
+     | (Ex HN #r. RevSK(HN)@r)"
+
+/* Bounded PCS (Thm 7.5): epoch roots stay secret even after earlier reveals,
+   unless that very root is revealed or SK_HN is. */
+lemma pcs_epoch_root [reuse]:
+  "All S m0 #i #k. UEBoot(S, m0)@i & K(m0)@k ==>
+       (Ex #r. RevState(S, m0)@r) | (Ex HN #r. RevSK(HN)@r)"
+
+/* Within-epoch PCS fails by design (Prop 7.6): positive witness. */
+/* Witness pinned to its intended shape (a more specific witness proves the same
+   existence claim): the epoch root is revealed, the UE then ratchets, and the
+   adversary computes the next state itself (public ratchet), with no reveal of it,
+   of K or of SK_HN. */
+lemma no_pcs_within_epoch [hide_lemma=node_secrecy]: exists-trace
+  "Ex S m m2 #b #r #n #e #a #k. UEBoot(S, m)@b & RevState(S, m)@r & NextDef(m, m2)@n
+     & UERatchet(S, m, m2)@e & AdvRatchet(m, m2)@a & K(m2)@k
+     & #b < #r & #r < #e
+     & (All b0 #h. HNPrev(S, b0)@h ==> b0 = 'none')
+     & not (Ex #r2. RevState(S, m2)@r2) & not (Ex #x. RevK(S)@x)
+     & not (Ex H #x. RevSK(H)@x) & not (Ex #x. RevSUPI(S)@x)"
+
+lemma kseaf_secrecy:
+  "All kseaf S SN #i #k. Commit_SN(SN, S, kseaf)@i & K(kseaf)@k ==> Ex #r. RevK(S)@r"
+
+/* v3: forward secrecy of K_SEAF relative to K. A reveal of K that happens only
+   after the session (SIM-key theft later) does not give its K_SEAF; revealing K
+   before the session is excluded (the adversary could then run the AKA itself). */
+lemma kseaf_fs:
+  "All kseaf S SN #i #k. Commit_SN(SN, S, kseaf)@i & K(kseaf)@k ==>
+       (Ex #r. RevK(S)@r & #r < #i)
+     | (Ex x #r. RevState(S, x)@r) | (Ex H #r. RevSK(H)@r)"
+
+/* ---- interface to the SQN component model (assume-guarantee composition) ----
+   pqraka_v3_sqn.spthy abstracts the envelope key material of a Phase-3 run (PRE
+   for a bootstrap, the chain value for a ratchet session) as a fresh value shared
+   by one UE and one HN session, secret unless RevState, with at most two challenge
+   rounds under it. The following lemmas establish exactly these assumptions here. */
+
+/* Honest key material: an adversary who knows a SUPI can send a bootstrap of its
+   own (it then acts as the UE, and without K cannot pass AKA); the component model
+   covers that case by revealing the session key. Hence the RevSUPI exception. */
+lemma sess_key_secrecy:
+  "All S R x #i #k. ShieldKey(S, R, x)@i & K(x)@k ==>
+       (Ex y #r. RevState(S, y)@r) | (Ex H #r. RevSK(H)@r) | (Ex #r. RevSUPI(S)@r)"
+
+lemma sess_key_two_rounds:
+  "All S R1 R2 R3 x #i #j #l. ShieldKey(S, R1, x)@i & ShieldKey(S, R2, x)@j
+       & ShieldKey(S, R3, x)@l ==> #i = #j | #i = #l | #j = #l
+       | (Ex #r. RevSUPI(S)@r) | (Ex H #r. RevSK(H)@r)"
+
+lemma sess_key_one_subscriber:
+  "All S1 S2 R1 R2 x #i #j. ShieldKey(S1, R1, x)@i & ShieldKey(S2, R2, x)@j ==> S1 = S2
+       | (Ex #r. RevSUPI(S1)@r) | (Ex #r. RevSUPI(S2)@r) | (Ex H #r. RevSK(H)@r)"
+
+/* =====================================================================
+   AUTHENTICATION
+   ===================================================================== */
+
+/* HN accepts only if the UE answered this challenge (agreement on SUPI, HN, RAND). */
+lemma auth_HN_to_UE [heuristic=o "oracle_auth.py"]:
+  "All S HN R m #i. Commit_HN(S, HN, R, m)@i ==>
+       (Ex m2 #j. Running_UE(S, HN, R, m2)@j & #j < #i)
+     | (Ex #r. RevK(S)@r)"
+
+lemma auth_HN_to_UE_injective [heuristic=o "oracle_auth.py"]:
+  "All S HN R m #i. Commit_HN(S, HN, R, m)@i ==>
+       (Ex m2 #j. Running_UE(S, HN, R, m2)@j & #j < #i
+          & not (Ex HN2 m3 #i2. Commit_HN(S, HN2, R, m3)@i2 & not (#i2 = #i)))
+     | (Ex #r. RevK(S)@r)"
+
+/* ... and on the chain state, unless K, a chain state, or SK_HN (which yields
+   the chain via the bootstrap) was revealed. With a
+   revealed state the adversary can open the UE's Shield envelope and re-wrap
+   RES* under another revealed chain key: the envelope does not bind the chain
+   position (finding P13; fix: put PID/RAND in the AEAD associated data). */
+lemma chain_agreement_HN:
+  "All S HN R m #i. Commit_HN(S, HN, R, m)@i ==>
+       (Ex #j. Running_UE(S, HN, R, m)@j & #j < #i)
+     | (Ex #r. RevK(S)@r) | (Ex x #r. RevState(S, x)@r) | (Ex H #r. RevSK(H)@r)"
+
+/* UE accepts only if the HN confirmed this exact (R, m). Note: with RevK alone
+   the adversary still lacks K_shield-DL, so impersonating the network needs
+   K AND the chain state (the correct form of the paper's KCI argument). */
+lemma auth_UE_to_HN [heuristic=o "oracle_auth.py"]:
+  "All S HN R m #i. Commit_UE(S, HN, R, m)@i ==>
+       (Ex #j. HNConfirm(S, R, m)@j & #j < #i)
+     | ((Ex #r. RevK(S)@r) & ((Ex x #r. RevState(S, x)@r) | (Ex H #r. RevSK(H)@r)))"
+
+/* The serving network only gets K_SEAF for a UE that really answered. */
+lemma auth_SN_to_UE:
+  "All SN S kseaf #i. Commit_SN(SN, S, kseaf)@i ==>
+       (Ex HN R m #j. Running_UE(S, HN, R, m)@j & #j < #i) | (Ex #r. RevK(S)@r)"
+
+/* =====================================================================
+   REPLAY / STATE
+   ===================================================================== */
+
+/* Each chain node has exactly one predecessor (it is created fresh, once). */
+lemma unique_pred [reuse]:
+  "All a b m #i #j. NextDef(a, m)@i & NextDef(b, m)@j ==> #i = #j"
+
+/* Replay freedom (Prop 7.13): a PID drives at most one HN advance, unless the
+   same epoch root was installed twice (bootstrap replay; the real spec's gen
+   window, not modelled here, rejects that in the paper design), or K / SK_HN
+   is compromised. */
+lemma no_double_advance_same_pid [use_induction]:
+  "All S b1 m1 b2 m2 p #i #j. HNAdvance(S, b1, m1, p)@i & HNAdvance(S, b2, m2, p)@j
+     ==> #i = #j
+       | (Ex r #a #c. HNInstall(S, r)@a & HNInstall(S, r)@c & not (#a = #c))
+       | (Ex #r. RevK(S)@r) | (Ex H #r. RevSK(H)@r) | (Ex y #r. RevState(S, y)@r)"
+
+/* When can the same root be installed twice? Paper design: by replaying the
+   UE's bootstrap (falsified; the gen window is not modelled). Fixed design:
+   installing needs a Phase-3 success, so only with compromise. */
+lemma no_reinstall:
+  "All S r #a #c. HNInstall(S, r)@a & HNInstall(S, r)@c ==> #a = #c
+       | (Ex #x. RevK(S)@x) | (Ex H #x. RevSK(H)@x)"
+
+/* Same, allowing chain-state reveal: with two revealed states the adversary
+   can re-wrap a fresh RES* under a replayed bootstrap's Shield key (P13) and
+   roll the HN back to an old epoch. Expected: verified with this exception. */
+lemma no_reinstall_without_state_reveal:
+  "All S r #a #c. HNInstall(S, r)@a & HNInstall(S, r)@c ==> #a = #c
+       | (Ex #x. RevK(S)@x) | (Ex H #x. RevSK(H)@x) | (Ex y #x. RevState(S, y)@x)"
+
+/* R1: the root depends on the HN's fresh RAND, so the same root can never be
+   installed twice, under ANY compromise (no exceptions). */
+lemma no_reinstall_strict:
+  "All S r #a #c. HNInstall(S, r)@a & HNInstall(S, r)@c ==> #a = #c"
+
+/* P13 + bootstrap replay, constructively: the HN commits the same epoch root
+   twice (rollback) without K or SK_HN compromise. Expected for PQ-R-AKA++:
+   no such trace (reported as "falsified" for this exists-trace lemma). */
+lemma rollback_attack: exists-trace
+  "Ex S r #a #c. HNInstall(S, r)@a & HNInstall(S, r)@c & #a < #c
+     & not (Ex #x. RevK(S)@x) & not (Ex H #x. RevSK(H)@x)"
+
+lemma echo_implies_prior_advance [use_induction]:
+  "All S p #e. EchoResend(S, p)@e ==> Ex b m #a. HNAdvance(S, b, m, p)@a & #a < #e"
+
+/* =====================================================================
+   FINDING P2: who can replace the HN's chain?
+   Paper design: anybody who knows SUPI and PK_HN (falsified -> attack trace).
+   FIXED: only the UE itself, or an adversary holding K.
+   ===================================================================== */
+/* R1: the HN installs an epoch only from a bootstrap the subscriber's UE really
+   sent, unless K is compromised (then the adversary can answer AKA itself). */
+lemma hn_install_authentic:
+  "All S ss #i. HNInstallSS(S, ss)@i ==>
+       (Ex #j. UEBootSent(S, ss)@j & #j < #i) | (Ex #r. RevK(S)@r)"
+
+end

@@ -1,0 +1,119 @@
+theory PQRAKA_unlink_pending
+begin
+
+/* =====================================================================
+   Review item 3: replay of a pending bootstrap (observational equivalence).
+
+   Both subscribers A and B sent a SUCI_boot that the adversary observed, and the
+   continuation of each was dropped, so each UE holds a pending (ss, PRE).
+   World LEFT: the test UE is A.  World RIGHT: B.  The HN de-conceals every
+   bootstrap it receives (it cannot tell a replay from a retransmission) and
+   challenges it under the bootstrap's PRE.
+
+     -DPERSIST  (v3 / testbed behaviour) the UE keeps the pending (ss, PRE) and
+                answers any challenge keyed from it, until its next SUCI.
+     -DONESHOT  (v3.1, one-shot) pending state is bound to the registration that
+                sent the SUCI_boot: a new registration erases it, encapsulates
+                afresh, and answers only challenges under the new PRE. The test
+                registration is therefore a fresh bootstrap in both worlds, so
+                this is also the "same phase" test of review item 4.
+     -DKLEAK    K_A and K_B are given to the adversary.
+
+   Expected: PERSIST falsified (replay A's SUCI_boot, relay the challenge: only
+   A can open it); one-shot verified, with K secret and with K known.
+   HN records carry a slot bound inside the SUCI plaintext (as in
+   the other equivalence models), so a SUCI resolves only through its own record; without
+   it diff-equivalence reports a spurious lookup mirror failure.
+   ===================================================================== */
+
+builtins: symmetric-encryption, asymmetric-encryption, hashing
+functions: f1/2, f2/2, verify/3, ok/0
+equations: verify(f1(k, r), k, r) = ok
+
+macros: PRE(ss) = h(<'pre', ss>),
+        BOOT(slot, s, ss, pk) = <'boot', aenc(ss, pk), senc(<slot, s>, h(<'enc', PRE(ss)>))>,
+        CH(k, pre, R) = <'chal', R, senc(<'chal', f1(k, R), h(<'ctx', pre>)>, h(<'shCH', pre>))>
+
+/* -DUENONCE (v3.2): fresh UE nonce in every UL envelope, see unlink_v31.spthy */
+#ifdef UENONCE
+macros: ULENV(p, m, R, n) = <n, senc(p, h(<'shUL', m, R, n>))>
+#else
+macros: ULENV(p, m, R, n) = senc(p, h(<'shUL', m, R>))
+#endif
+
+rule Setup:
+  [ Fr(~sk), Fr(~kA), Fr(~kB), Fr(~sA), Fr(~sB), Fr(~ssA), Fr(~ssB) ]
+  --[ Setup() ]->
+  [ !HN_SK(~sk), !HN_Rec('refA', ~sA, ~kA), !HN_Rec('refB', ~sB, ~kB),
+    !HN_Rec('tst', diff(~sA, ~sB), diff(~kA, ~kB)), Out(pk(~sk)),
+    /* both pending bootstraps were observed on the air, and the adversary knows
+       which one is A's (it targets A) */
+    Out(BOOT('refA', ~sA, ~ssA, pk(~sk))), Out(BOOT('refB', ~sB, ~ssB, pk(~sk))),
+    Test_Start(diff(~sA, ~sB), diff(~kA, ~kB), diff(~ssA, ~ssB)), Keys(~kA, ~kB) ]
+
+#ifdef KLEAK
+rule Leak_K: [ Keys(kA, kB) ] --> [ Out(<kA, kB>) ]
+#endif
+
+#ifdef PERSIST
+rule Test_UE_Resume:
+  [ Test_Start(s, k, ss) ] --[ TestSuci() ]-> [ Test_UE_Pend(s, k, ss) ]
+#endif
+#ifdef ONESHOT
+/* one-shot: the new registration erases the pending state and bootstraps afresh */
+rule Test_UE_Bootstrap:
+  [ Test_Start(s, k, ssOld), !HN_SK(sk), Fr(~ss) ]
+  --[ TestSuci() ]->
+  [ Out(BOOT('tst', s, ~ss, pk(sk))), Test_UE_Pend(s, k, ~ss) ]
+#endif
+
+restriction setup_once: "All #i #j. Setup()@i & Setup()@j ==> #i = #j"
+
+/* SIDF: de-conceals any bootstrap and challenges it under its PRE (R3: at most
+   two rounds per HN session). */
+rule HN_Boot:
+  let ss = adec(ct, sk)
+  in
+  [ !HN_SK(sk), !HN_Rec(slot, s, k), In(<'boot', ct, senc(<slot, s>, h(<'enc', PRE(ss)>))>), Fr(~R) ]
+  --[ HNBoot() ]->
+  [ Out(CH(k, PRE(ss), ~R)), HN_Wait(s, k, ss, ~R, 'r1') ]
+
+/* the test UE answers any challenge it can open under its pending PRE */
+rule Test_UE_Respond:
+  let pre = PRE(ss)
+  in
+  [ Test_UE_Pend(s, k, ss),
+    In(<'chal', R, senc(<'chal', autn, h(<'ctx', pre>)>, h(<'shCH', pre>))>), Fr(~n) ]
+  --[ TestResp() ]->
+  [ Out(<'resp', ULENV(<'v', verify(autn, k, R), h(<'confUL', h(<'msk0', ss, k, R>), f2(k, R)>),
+                      h(<'ctx', pre, R>)>, pre, R, ~n)>) ]
+
+rule HN_Success:
+  let pre = PRE(ss)
+  in
+  [ HN_Wait(s, k, ss, R, rd),
+    In(<'resp', ULENV(<'v', ok, h(<'confUL', h(<'msk0', ss, k, R>), f2(k, R)>),
+                     h(<'ctx', pre, R>)>, pre, R, n)>) ]
+  --[ TestSuccess() ]->
+  [ Out(<'cont', senc(<'0x00', h(<'conf', k, R, h(<'msk0', ss, k, R>)>)>, h(<'shDL', pre, R>))>) ]
+
+/* R3: any round-1 response gets one fresh challenge (over-approximation: the
+   rule accepts every response, see unlink_session) */
+rule HN_Rechallenge:
+  [ HN_Wait(s, k, ss, R, 'r1'), In(<'resp', x>), Fr(~R2) ]
+  -->
+  [ Out(CH(k, PRE(ss), ~R2)), HN_Wait(s, k, ss, ~R2, 'r2') ]
+
+#ifdef DECOY
+/* v3.1 decoy rule: a challenge the UE cannot open (or any further round) is
+   answered with a fresh random 33-byte envelope instead of silence. Modelled as
+   an over-approximation: the UE may send a decoy for ANY challenge (Tamarin has
+   no "cannot open" guard without inequalities over diff terms). */
+rule Test_UE_Decoy:
+  [ Test_UE_Pend(s, k, ss), In(<'chal', x>), Fr(~d) ] --[ TestDecoy() ]-> [ Out(<'resp', ~d>) ]
+#endif
+
+lemma executable: exists-trace
+  "Ex #i #j. TestResp()@i & TestSuccess()@j"
+
+end

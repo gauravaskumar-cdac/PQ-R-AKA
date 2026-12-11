@@ -1,0 +1,70 @@
+theory PQRAKA_unlink_failure
+begin
+
+/* =====================================================================
+   Unlinkability against an ACTIVE adversary (failure-message class,
+   Arapinis et al. CCS'12; Basin et al. CCS'18 §5.3), observational
+   equivalence (run with --diff).
+
+     tamarin-prover --diff --prove unlink_failure.spthy          paper reaction
+     tamarin-prover --diff --prove -DPP unlink_failure.spthy     R3 (PQ-R-AKA++)
+
+   World LEFT : the test UE is subscriber A.   World RIGHT: subscriber B.
+   The adversary has observed one genuine challenge of A (R_A, f1(K_A,R_A)) and
+   may send it, or anything else, to the test UE. The UE's USIM verdict is the
+   term verify(autn, K, R): it reduces to ok exactly for a genuine MAC (A's UE
+   on A's old challenge: MAC ok, SQN stale -> sync failure); otherwise it stays
+   an irreducible term (MAC failure). The verdict travels inside the Shield
+   envelope under the test UE's chain key, as in §4.7.
+
+   What differs between the designs is only how the HN REACTS:
+     paper : sync failure -> a second challenge round;  MAC failure -> abort
+     PP/R3 : every failure -> a second challenge round
+   ===================================================================== */
+
+builtins: symmetric-encryption, hashing
+functions: f1/2, verify/3, ok/0
+equations: verify(f1(k, r), k, r) = ok
+
+rule Setup:
+  [ Fr(~kA), Fr(~kB), Fr(~mA), Fr(~mB), Fr(~rA) ]
+  --[ Setup() ]->
+  [ !HN(~kA, ~kB, ~mA, ~mB),
+    /* the reference observation: one genuine challenge of subscriber A */
+    Out(<'chal', ~rA, f1(~kA, ~rA)>),
+    TestUE(diff(~kA, ~kB), diff(~mA, ~mB)) ]
+
+restriction setup_once: "All #i #j. Setup()@i & Setup()@j ==> #i = #j"
+
+/* The test UE answers ONE challenge chosen by the adversary. */
+rule TestUE_Respond:
+  [ TestUE(k, m), In(<'chal', r, autn>) ]
+  --[ Responded() ]->
+  [ Out(<'resp', senc(<'verdict', verify(autn, k, r), r>, h(<'shUL', m>))>),
+    HN_Session(k, m, r) ]
+
+#ifdef PP
+/* R3: the HN's visible reaction is the same for every failure verdict. */
+rule HN_React:
+  [ HN_Session(k, m, r), In(<'resp', senc(<'verdict', v, r>, h(<'shUL', m>))>), Fr(~r2) ]
+  --[ Reacted() ]->
+  [ Out(<'cont', senc(<'again', ~r2>, h(<'shDL', m>)), 'round2'>) ]
+#else
+/* Paper: sync failure -> correction round; MAC failure -> abort. */
+rule HN_React_Sync:
+  [ HN_Session(k, m, r), In(<'resp', senc(<'verdict', ok, r>, h(<'shUL', m>))>), Fr(~r2) ]
+  --[ Reacted() ]->
+  [ Out(<'cont', senc(<'again', ~r2>, h(<'shDL', m>)), 'round2'>) ]
+
+rule HN_React_MacFail:
+  [ HN_Session(k, m, r), In(<'resp', senc(<'verdict', v, r>, h(<'shUL', m>))>), Fr(~pad) ]
+  --[ Reacted(), NotOk(v) ]->
+  [ Out(<'cont', senc(<'abort', ~pad>, h(<'shDL', m>)), 'end'>) ]
+
+restriction not_ok: "All v #i. NotOk(v)@i ==> not (v = ok)"
+#endif
+
+lemma executable: exists-trace
+  "Ex #i #j. Responded()@i & Reacted()@j"
+
+end

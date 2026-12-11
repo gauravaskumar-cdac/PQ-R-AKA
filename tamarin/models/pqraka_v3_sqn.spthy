@@ -1,0 +1,154 @@
+theory PQRAKA_V3_SQN
+begin
+
+/* =====================================================================
+   PQ-R-AKA++ v3: Phase 3 with sequence numbers, AK and XOR (in the style of
+   Basin et al., CCS'18), closing the SQN abstraction of the main model.
+
+   Component model. The session key material m of a Phase-3 run comes from the
+   ratchet; the main model (pqraka_v3.spthy) proves it secret unless a chain state
+   or SK_HN is revealed. Here every session gets a fresh m shared by the UE and HN
+   instances, with RevState(S, m) as the corresponding compromise.
+
+   Variants (preprocessor):
+     default   PQ-R-AKA++: AUTN (= SQN xor AK, MAC) only inside the shielded
+               challenge; responses (RES*, AUTS) inside the UL envelope.
+     -DCLEAR   AUTN and AUTS in clear, RES* in the envelope (the first draft's
+               Phase 3, and in this respect plain 5G-AKA).
+
+   SQN: multiset counters ('1' + '1' + ...), initial values fresh and secret as in
+   Basin et al.; the HN increments per challenge; the UE accepts SQN > SQN_UE.
+   ===================================================================== */
+
+builtins: xor, hashing, symmetric-encryption, multiset
+functions: f1/3, f2/2, f5/2, f1s/3, f5s/2
+
+#ifdef CLEAR
+macros: CHAL(m, autn) = autn, SYNCRESP(m, R, auts) = <'sync', auts>,
+        MACRESP(m, R) = 'mac_fail'
+#else
+macros: CHAL(m, autn) = senc(<'chal', autn>, h(<'shCH', m>)),
+        SYNCRESP(m, R, auts) = senc(<'0x01', auts>, h(<'shUL', m, R>)),
+        MACRESP(m, R) = senc(<'0x02', h(<'pad', m, R>)>, h(<'shUL', m, R>))
+#endif
+
+/* ---------------- setup ---------------- */
+rule Setup_Subscriber:
+  [ Fr(~S), Fr(~K), Fr(~sqn0) ]
+  --[ SubSetup(~S), SqnValue(~S, ~sqn0) ]->
+  [ !Sub(~S, ~K), HN_Sqn(~S, ~sqn0), UE_Sqn(~S, ~sqn0) ]
+
+/* a Phase-3 session key from the ratchet, shared by both ends of one run */
+/* Interface to the main model (assume-guarantee composition): one key per
+   session, both ends agree on it, secret unless RevState, and at most two
+   challenge rounds under it (R3). pqraka_v3.spthy proves these properties of the
+   chain value (lemmas sess_key_*). */
+rule Session_Key:
+  [ !Sub(S, K), Fr(~m) ]
+  --[ SessKey(S, ~m) ]->
+  [ UE_Sess(S, ~m, 'r1'), HN_Sess(S, ~m, 'r1'), !Leak(S, ~m) ]
+
+/* ---------------- compromise ---------------- */
+rule Reveal_K:     [ !Sub(S, K) ]  --[ RevK(S) ]-> [ Out(K) ]
+rule Reveal_State: [ !Leak(S, m) ] --[ RevState(S, m) ]-> [ Out(m) ]
+
+/* ---------------- HN challenge ---------------- */
+rule HN_Challenge:
+  let sqn2 = sqn + '1'
+      conc = sqn2 XOR f5(K, ~R)
+      autn = <conc, f1(K, sqn2, ~R)>
+  in
+  [ HN_Sess(S, m, rd), !Sub(S, K), HN_Sqn(S, sqn), Fr(~R) ]
+  --[ HNChal(S, ~R, sqn2), SqnValue(S, sqn2), Running_HN(S, ~R, sqn2) ]->
+  [ HN_Sqn(S, sqn2), HN_Wait(S, m, ~R, sqn2, rd),
+    Out(<'chal', ~R, CHAL(m, autn)>) ]
+
+/* ---------------- UE: fresh SQN -> success ---------------- */
+rule UE_Accept:
+  let autn = <sqn XOR f5(K, R), f1(K, sqn, R)>
+  in
+  [ UE_Sess(S, m, rd), !Sub(S, K), UE_Sqn(S, sqnUE),
+    In(<'chal', R, CHAL(m, autn)>) ]
+  --[ UEAccept(S, R, sqn), Greater(sqn, sqnUE), SqnValue(S, sqn), Commit_UE(S, R, sqn) ]->
+  [ UE_Sqn(S, sqn),
+    Out(<'resp', senc(<'0x00', h(<'confUL', m, f2(K, R)>)>, h(<'shUL', m, R>))>) ]
+
+/* ---------------- UE: stale SQN -> synchronisation failure ---------------- */
+rule UE_SyncFail:
+  let autn = <sqn XOR f5(K, R), f1(K, sqn, R)>
+      auts = <sqnUE XOR f5s(K, R), f1s(K, sqnUE, R)>
+  in
+  [ UE_Sess(S, m, 'r1'), !Sub(S, K), UE_Sqn(S, sqnUE),
+    In(<'chal', R, CHAL(m, autn)>) ]
+  --[ UESyncFail(S, R, sqnUE), NotGreater(sqn, sqnUE) ]->
+  [ UE_Sqn(S, sqnUE), UE_Sess(S, m, 'r2'),
+    Out(<'resp', SYNCRESP(m, R, auts)>) ]
+
+/* ---------------- UE: MAC failure (round 1 only; R3) ----------------
+   Over-approximation: may fire on any challenge it can open. */
+rule UE_MacFail:
+  [ UE_Sess(S, m, 'r1'), In(<'chal', R, CHAL(m, x)>) ]
+  --[ UEMacFail(S, R) ]->
+  [ UE_Sess(S, m, 'r2'),
+    Out(<'resp', MACRESP(m, R)>) ]
+
+/* ---------------- HN: confirm / resynchronise ---------------- */
+rule HN_Confirm:
+  [ HN_Wait(S, m, R, sqn, rd), !Sub(S, K),
+    In(<'resp', senc(<'0x00', h(<'confUL', m, f2(K, R)>)>, h(<'shUL', m, R>))>) ]
+  --[ Commit_HN(S, R, sqn), Running_HNConf(S, R) ]->
+  [ ]
+
+rule HN_Resync:
+  let auts = <sqnUE XOR f5s(K, R), f1s(K, sqnUE, R)>
+  in
+  [ HN_Wait(S, m, R, sqn, 'r1'), !Sub(S, K), HN_Sqn(S, cur),
+    In(<'resp', SYNCRESP(m, R, auts)>) ]
+  --[ HNResync(S, sqnUE) ]->
+  [ HN_Sqn(S, sqnUE + '1'), HN_Sess(S, m, 'r2') ]
+
+/* R3: a MAC-failure response in round 1 also leads to a fresh round-2 challenge */
+rule HN_Rechallenge_MacFail:
+  [ HN_Wait(S, m, R, sqn, 'r1'), In(<'resp', MACRESP(m, R)>) ]
+  --[ HNRechal(S, R) ]->
+  [ HN_Sess(S, m, 'r2') ]
+
+/* ---------------- restrictions (multiset order) ---------------- */
+restriction greater:     "All a b #i. Greater(a, b)@i ==> Ex z. a = b + z"
+restriction not_greater: "All a b #i. NotGreater(a, b)@i ==> not (Ex z. a = b + z)"
+
+/* ---------------- sanity ---------------- */
+lemma exec_success: exists-trace
+  "Ex S R sqn #i #j. UEAccept(S, R, sqn)@i & Commit_HN(S, R, sqn)@j & #i < #j
+     & not (Ex #r. RevK(S)@r) & not (Ex x #r. RevState(S, x)@r)"
+
+lemma exec_resync: exists-trace
+  "Ex S R s2 #i #j. UESyncFail(S, R, s2)@i & HNResync(S, s2)@j
+     & not (Ex #r. RevK(S)@r) & not (Ex x #r. RevState(S, x)@r)"
+
+/* ---------------- SQN secrecy (Basin et al. Sec. 3.2.3) ----------------
+   Every SQN value of a subscriber stays secret. With AUTN shielded this holds even
+   when K is revealed, unless a session key of that subscriber is revealed too. */
+lemma sqn_secrecy_with_K:
+  "All S s #i #k. SqnValue(S, s)@i & K(s)@k ==>
+       (Ex x #r. RevState(S, x)@r)"
+
+/* plain variant of the same property: without K the SQN is secret in both designs */
+lemma sqn_secrecy_without_K:
+  "All S s #i #k. SqnValue(S, s)@i & K(s)@k ==>
+       (Ex #r. RevK(S)@r) | (Ex x #r. RevState(S, x)@r)"
+
+/* ---------------- authentication with freshness ---------------- */
+lemma ue_auth_hn_fresh:
+  "All S R s #i. Commit_UE(S, R, s)@i ==>
+       (Ex #j. HNChal(S, R, s)@j & #j < #i) | (Ex #r. RevK(S)@r)"
+
+lemma ue_injective_sqn:
+  "All S R R2 s #i #j. UEAccept(S, R, s)@i & UEAccept(S, R2, s)@j ==> #i = #j"
+
+lemma hn_auth_ue:
+  "All S R s #i. Commit_HN(S, R, s)@i ==>
+       (Ex #j. UEAccept(S, R, s)@j & #j < #i)
+     | (Ex #r. RevK(S)@r) | (Ex x #r. RevState(S, x)@r)"
+
+end

@@ -1,0 +1,691 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index edd9c18657..615553670d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1782,6 +1782,7 @@ add_library(LIB_NAS_SIMUE
+   ${NAS_SRC}UE/nas_proc.c
+   ${NAS_SRC}UE/nas_user.c
+   ${NAS_SRC}NR_UE/nr_nas_msg.c
++  ${NAS_SRC}NR_UE/pqraka_ue.c
+   ${libnas_api_OBJS}
+   ${libnas_ue_api_OBJS}
+   ${libnas_emm_msg_OBJS}
+@@ -1798,6 +1799,12 @@ add_library(LIB_NAS_SIMUE
+   )
+ target_include_directories(LIB_NAS_SIMUE PRIVATE ${OPENAIR_DIR}/common/utils/ds/)
+ target_link_libraries(LIB_NAS_SIMUE PRIVATE lte_rrc)
++# PQ-R-AKA+ testbed: libpqraka + liboqs, installed under PQRAKA_PREFIX
++set(PQRAKA_PREFIX "$ENV{HOME}/tools/pqraka" CACHE PATH "install prefix of libpqraka and liboqs")
++# libpqraka carries liboqs (static, OQS_USE_OPENSSL=OFF) for ML-KEM and the SHA-256 under HKDF
++find_library(PQRAKA_LIB pqraka HINTS ${PQRAKA_PREFIX}/lib REQUIRED)
++target_include_directories(LIB_NAS_SIMUE PRIVATE ${PQRAKA_PREFIX}/include)
++target_link_libraries(LIB_NAS_SIMUE PUBLIC ${PQRAKA_LIB} crypto)
+ 
+ 
+ 
+diff --git a/openair2/RRC/NR_UE/rrc_UE.c b/openair2/RRC/NR_UE/rrc_UE.c
+index 13e5965d75..60f387da41 100644
+--- a/openair2/RRC/NR_UE/rrc_UE.c
++++ b/openair2/RRC/NR_UE/rrc_UE.c
+@@ -1004,7 +1004,13 @@ static void nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
+ 
+ static void rrc_ue_generate_RRCSetupComplete(const NR_UE_RRC_INST_t *rrc, const uint8_t Transaction_id)
+ {
+-  uint8_t buffer[100];
++  { /* testbed timing: the Registration Request (with the SUCI) leaves in this message */
++    struct timespec t;
++    clock_gettime(CLOCK_REALTIME, &t);
++    LOG_I(NR_RRC, "[PQT] ev=ue_rrc_setup_complete_tx t=%ld.%06ld\n", (long)t.tv_sec, t.tv_nsec / 1000);
++  }
++  /* was 100 bytes: too small for a PQ SUCI (1114-byte SUCI_boot) in dedicatedNAS-Message */
++  uint8_t buffer[NR_RRC_BUF_SIZE];
+   const char *nas_msg;
+   int   nas_msg_length;
+ 
+diff --git a/openair3/NAS/COMMON/IES/FGSMobileIdentity.c b/openair3/NAS/COMMON/IES/FGSMobileIdentity.c
+index c0b60f101f..68e0e1d195 100644
+--- a/openair3/NAS/COMMON/IES/FGSMobileIdentity.c
++++ b/openair3/NAS/COMMON/IES/FGSMobileIdentity.c
+@@ -225,6 +225,11 @@ static int encode_suci_5gs_mobile_identity(Suci5GSMobileIdentity_t *suci, uint8_
+   *(buffer + encoded) = suci->homenetworkpki;
+   encoded++;
+ 
++  if (suci->schemeoutput_bin_len > 0) {
++    memcpy(buffer + encoded, suci->schemeoutput_bin, suci->schemeoutput_bin_len);
++    return encoded + suci->schemeoutput_bin_len;
++  }
++
+   char *ptr=suci->schemeoutput;
+   while ( ptr < suci->schemeoutput+strlen(suci->schemeoutput) ) {
+     buffer[encoded]=((*(ptr+1)-'0')<<4) | (*(ptr) -'0');
+diff --git a/openair3/NAS/COMMON/IES/FGSMobileIdentity.h b/openair3/NAS/COMMON/IES/FGSMobileIdentity.h
+index 9356a46eff..a1f9f4ca62 100644
+--- a/openair3/NAS/COMMON/IES/FGSMobileIdentity.h
++++ b/openair3/NAS/COMMON/IES/FGSMobileIdentity.h
+@@ -65,6 +65,9 @@ typedef struct {
+   uint8_t  protectionschemeId:4;
+   uint8_t  homenetworkpki;
+   char schemeoutput[32];
++  /* binary scheme output (non-null protection schemes, e.g. PQ-R-AKA+) */
++  const uint8_t *schemeoutput_bin;
++  uint16_t schemeoutput_bin_len;
+ } Suci5GSMobileIdentity_t;
+ 
+ typedef struct {
+diff --git a/openair3/NAS/NR_UE/nr_nas_msg.c b/openair3/NAS/NR_UE/nr_nas_msg.c
+index 1199aad94b..8c34868756 100644
+--- a/openair3/NAS/NR_UE/nr_nas_msg.c
++++ b/openair3/NAS/NR_UE/nr_nas_msg.c
+@@ -35,6 +35,7 @@
+ #include "nas_log.h"
+ #include "TLVDecoder.h"
+ #include "TLVEncoder.h"
++#include "pqraka_ue.h"
+ #include "nr_nas_msg.h"
+ #include "aka_functions.h"
+ #include "secu_defs.h"
+@@ -177,6 +178,40 @@ static int _nas_mm_msg_encode_header(const mm_msg_header_t *header, uint8_t *buf
+ static int fill_suci(FGSMobileIdentity *mi, const uicc_t *uicc)
+ {
+   mi->suci.typeofidentity = FGS_MOBILE_IDENTITY_SUCI;
++  if (pqraka_ue_ecies_a_enabled()) { /* baseline: today's ECIES Profile A SUCI */
++    const uint8_t *out;
++    uint16_t out_len;
++    int msin_off = 3 + uicc->nmc_size;
++    AssertFatal(pqraka_ue_build_ecies_a(uicc->imsiStr + msin_off, &out, &out_len) == 0, "ECIES SUCI failed\n");
++    mi->suci.mncdigit1 = uicc->nmc_size == 2 ? uicc->imsiStr[3] - '0' : uicc->imsiStr[4] - '0';
++    mi->suci.mncdigit2 = uicc->nmc_size == 2 ? uicc->imsiStr[4] - '0' : uicc->imsiStr[5] - '0';
++    mi->suci.mncdigit3 = uicc->nmc_size == 2 ? 0xF : uicc->imsiStr[3] - '0';
++    mi->suci.mccdigit1 = uicc->imsiStr[0] - '0';
++    mi->suci.mccdigit2 = uicc->imsiStr[1] - '0';
++    mi->suci.mccdigit3 = uicc->imsiStr[2] - '0';
++    mi->suci.protectionschemeId = 1; /* Profile A */
++    mi->suci.homenetworkpki = 1;
++    mi->suci.schemeoutput_bin = out;
++    mi->suci.schemeoutput_bin_len = out_len;
++    return 8 + out_len + 8;
++  }
++  if (pqraka_ue_enabled()) {
++    uint8_t scheme;
++    const uint8_t *out;
++    uint16_t out_len;
++    AssertFatal(pqraka_ue_build_scheme_output(uicc, &scheme, &out, &out_len) == 0, "PQ-R-AKA SUCI generation failed\n");
++    mi->suci.mncdigit1 = uicc->nmc_size == 2 ? uicc->imsiStr[3] - '0' : uicc->imsiStr[4] - '0';
++    mi->suci.mncdigit2 = uicc->nmc_size == 2 ? uicc->imsiStr[4] - '0' : uicc->imsiStr[5] - '0';
++    mi->suci.mncdigit3 = uicc->nmc_size == 2 ? 0xF : uicc->imsiStr[3] - '0';
++    mi->suci.mccdigit1 = uicc->imsiStr[0] - '0';
++    mi->suci.mccdigit2 = uicc->imsiStr[1] - '0';
++    mi->suci.mccdigit3 = uicc->imsiStr[2] - '0';
++    mi->suci.protectionschemeId = scheme;
++    mi->suci.homenetworkpki = 1;
++    mi->suci.schemeoutput_bin = out;
++    mi->suci.schemeoutput_bin_len = out_len;
++    return 8 + out_len + 8; /* header + scheme output, used for buffer sizing */
++  }
+   mi->suci.mncdigit1 = uicc->nmc_size == 2 ? uicc->imsiStr[3] - '0' : uicc->imsiStr[4] - '0';
+   mi->suci.mncdigit2 = uicc->nmc_size == 2 ? uicc->imsiStr[4] - '0' : uicc->imsiStr[5] - '0';
+   mi->suci.mncdigit3 = uicc->nmc_size == 2 ? 0xF : uicc->imsiStr[3] - '0';
+@@ -459,6 +494,7 @@ void derive_ue_keys(uint8_t *buf, nr_ue_nas_t *nas)
+   }
+ 
+   derive_kausf(ck, ik, sqn, kausf, nas->uicc);
++  pqraka_ue_fs_hook(rand, kausf); /* PQ-R-AKA++ v3: bind K_AUSF to the chain value */
+   derive_kseaf(kausf, kseaf, nas->uicc);
+   derive_kamf(kseaf, kamf, 0x0000, nas->uicc);
+   derive_kgnb(kamf, 0, kgnb);
+@@ -580,13 +616,44 @@ void generateIdentityResponse(as_nas_info_t *initialNasMsg, uint8_t identitytype
+   initialNasMsg->length = mm_msg_encode(mm_msg, initialNasMsg->nas_data, size);
+ }
+ 
+-static void generateAuthenticationResp(nr_ue_nas_t *nas, as_nas_info_t *initialNasMsg, uint8_t *buf)
++/* PQ-R-AKA++: RES* for the AUTN recovered from the shielded challenge */
++typedef struct {
++  nr_ue_nas_t *nas;
++  const uint8_t *buf;
++} pq_res_ctx_t;
++
++static void pq_res_star(void *vctx, const uint8_t autn16[16], uint8_t res16[16])
++{
++  pq_res_ctx_t *c = vctx;
++  uint8_t tmp[26 + 16];
++  memcpy(tmp, c->buf, 26); /* header, ngKSI, ABBA, RAND IE, AUTN IEI/len */
++  memcpy(tmp + 26, autn16, 16);
++  derive_ue_keys(tmp, c->nas);
++  memcpy(res16, c->nas->security.res, 16);
++}
++
++static void generateAuthenticationResp(nr_ue_nas_t *nas, as_nas_info_t *initialNasMsg, uint8_t *buf, int len)
+ {
+-  derive_ue_keys(buf, nas);
+   OctetString res;
+-  res.length = 16;
+-  res.value = calloc(1, 16);
+-  memcpy(res.value, nas->security.res, 16);
++  pqraka_ue_trace(buf[25] == 60 ? "ue_auth_req_rx_shielded" : "ue_auth_req_rx");
++  if (pqraka_ue_phase3_active() && len >= 26 + 60 && buf[24] == 0x20 && buf[25] == 60) {
++    /* PQ-R-AKA++ Phase 3: shielded challenge in, 33-byte UL envelope out */
++    pq_res_ctx_t ctx = {nas, buf};
++    uint8_t autn[16];
++    res.length = 33;
++    res.value = calloc(1, 33);
++    AssertFatal(pqraka_ue_auth_request(nas->uicc, buf + 8, buf + 26, 60, autn, res.value, pq_res_star, &ctx) == 0,
++                "PQ-R-AKA++ Phase 3 failed\n");
++  } else {
++    struct timespec t0, t1;
++    clock_gettime(CLOCK_MONOTONIC, &t0);
++    derive_ue_keys(buf, nas);
++    clock_gettime(CLOCK_MONOTONIC, &t1);
++    LOG_I(NAS, "[PQRAKA] UE aka plain us=%.1f\n", (t1.tv_sec - t0.tv_sec) * 1e6 + (t1.tv_nsec - t0.tv_nsec) / 1e3);
++    res.length = 16;
++    res.value = calloc(1, 16);
++    memcpy(res.value, nas->security.res, 16);
++  }
+ 
+   int size = sizeof(mm_msg_header_t);
+   fgs_nas_message_t nas_msg;
+@@ -609,13 +676,14 @@ static void generateAuthenticationResp(nr_ue_nas_t *nas, as_nas_info_t *initialN
+ 
+   // set response parameter
+   mm_msg->fgs_auth_response.authenticationresponseparameter.res = res;
+-  size += 18;
++  size += 2 + res.length;
+   // encode the message
+   initialNasMsg->nas_data = malloc(size * sizeof(Byte_t));
+ 
+   initialNasMsg->length = mm_msg_encode(mm_msg, initialNasMsg->nas_data, size);
+   // Free res value after encode
+   free(res.value);
++  pqraka_ue_trace("ue_auth_resp_tx");
+ }
+ 
+ int nas_itti_kgnb_refresh_req(instance_t instance, const uint8_t kgnb[32])
+@@ -1218,6 +1286,8 @@ void *nas_nrue_task(void *args_p)
+ static void handle_registration_accept(nr_ue_nas_t *nas, const uint8_t *pdu_buffer, uint32_t msg_length)
+ {
+   LOG_I(NAS, "[UE] Received REGISTRATION ACCEPT message\n");
++  pqraka_ue_trace("ue_reg_accept_rx");
++  pqraka_ue_registration_accepted(nas->security.rand); /* RAND of the AKA run (OAI keeps it here) */
+   decodeRegistrationAccept(pdu_buffer, msg_length, nas);
+   get_allowed_nssai(nas_allowed_nssai, pdu_buffer, msg_length);
+ 
+@@ -1403,9 +1473,35 @@ void *nas_nrue(void *args_p)
+             generateIdentityResponse(&initialNasMsg, *(pdu_buffer + 3), nas->uicc);
+             break;
+           case FGS_AUTHENTICATION_REQUEST:
+-            generateAuthenticationResp(nas, &initialNasMsg, pdu_buffer);
++            generateAuthenticationResp(nas, &initialNasMsg, pdu_buffer, pdu_length);
++            break;
++          case 0x5a: /* AUTHENTICATION RESULT: PQ-R-AKA++ DL continuation in the EAP message IE */
++            pqraka_ue_trace("ue_auth_result_rx");
++            if (getenv("PQRAKA_DROP_RESULT") && *getenv("PQRAKA_DROP_RESULT") == '1') {
++              /* test hook: model a lost Authentication Result (epoch-boundary experiments) */
++              LOG_W(NAS, "[PQRAKA] Authentication Result dropped (PQRAKA_DROP_RESULT)\n");
++              break;
++            }
++            if (pdu_length >= 6) {
++              int l = pdu_buffer[4] << 8 | pdu_buffer[5];
++              if (6 + l <= pdu_length && pqraka_ue_auth_result(pdu_buffer + 6, l) != 0)
++                LOG_E(NAS, "[PQRAKA] continuation invalid: not proceeding as if the HN were authenticated\n");
++            }
+             break;
+           case FGS_SECURITY_MODE_COMMAND:
++            pqraka_ue_trace("ue_smc_rx");
++            if (!pqraka_ue_hn_confirmed()) {
++              /* no valid continuation: the HN is not authenticated, refuse Security Mode
++                 (5GMM SECURITY MODE REJECT, cause #24 security mode rejected, unspecified) */
++              LOG_E(NAS, "[PQRAKA] Security Mode refused: no valid continuation from the HN\n");
++              initialNasMsg.nas_data = malloc(4);
++              initialNasMsg.nas_data[0] = 0x7e; /* 5GMM */
++              initialNasMsg.nas_data[1] = 0x00; /* plain */
++              initialNasMsg.nas_data[2] = 0x5f; /* SECURITY MODE REJECT */
++              initialNasMsg.nas_data[3] = 0x18; /* cause #24 */
++              initialNasMsg.length = 4;
++              break;
++            }
+             handle_security_mode_command(nas, &initialNasMsg, pdu_buffer, pdu_length);
+             break;
+           case FGS_DOWNLINK_NAS_TRANSPORT:
+@@ -1425,6 +1521,7 @@ void *nas_nrue(void *args_p)
+             break;
+           case REGISTRATION_REJECT:
+             LOG_E(NAS, "Received Registration reject cause: %s\n", cause_text_info[pdu_buffer[17]].text);
++            pqraka_ue_registration_rejected();
+             exit(1);
+             break;
+           default:
+diff --git a/openair3/NAS/NR_UE/pqraka_ue.c b/openair3/NAS/NR_UE/pqraka_ue.c
+new file mode 100644
+index 0000000000..11a0cbbdb4
+--- /dev/null
++++ b/openair3/NAS/NR_UE/pqraka_ue.c
+@@ -0,0 +1,384 @@
++/*
++ * pqraka_ue.c - PQ-R-AKA+ SUCI generation for the OAI nrUE (testbed patch).
++ *
++ * Enabled only when PQRAKA_HN_PK points to the home network's ML-KEM-768
++ * public key (hn.pk from the UDM machine). Environment:
++ *   PQRAKA_HN_PK      path to hn.pk (1184 bytes)                      [required]
++ *   PQRAKA_STATE      UE non-volatile state file (default ./pqraka_ue.state)
++ *   PQRAKA_VARIANT    fixed | paper | pp (default fixed; must match the UDM)
++ *   PQRAKA_FORCE_BOOT 1 = send SUCI_boot even if a chain exists
++ *
++ *   PQRAKA_FORCE_FAIL mac | sync: answer the round-0 challenge with that failure
++ *                     (exercises the PQ-R-AKA++ round-1 re-challenge, R3)
++ *
++ * A registration with SUCI uses protection scheme 0xC (SUCI_boot, Phase 1) when
++ * no chain exists yet and 0xD (SUCI_ratchet, Phase 2) otherwise. Each run logs
++ *   [PQRAKA] UE phase=<1|2> scheme=<C|D> bytes=<n> us=<t>
++ * With variant pp, Phase 3 runs inside the Shield envelope (60 B challenge in the
++ * AUTN IE, 33 B response in the RES* IE, 49 B continuation in AUTHENTICATION
++ * RESULT) and logs  [PQRAKA] UE phase=3 ...
++ */
++#include "pqraka_ue.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++#include <pqraka.h>
++#include <openssl/core_names.h>
++#include <openssl/evp.h>
++#include <openssl/kdf.h>
++
++#include "common/utils/LOG/log.h"
++#include "aka_functions.h"
++
++static uint8_t scheme_out[PQRAKA_KEM_CT_LEN + 64];
++
++/* What is persisted: the library state plus "the network asked for Phase 1". */
++typedef struct {
++  pqraka_ue_t ue;
++  int need_boot;
++  uint8_t sqn_ms[6]; /* USIM: highest SQN accepted (TS 33.102 6.3.3) */
++} ue_nv_t;
++
++/* Phase 3 of the current registration (volatile) */
++static struct {
++  int active; /* this registration sent a PQ SUCI and the variant is pp */
++  int round;  /* challenges answered so far */
++  uint8_t chal[32];
++  int cont_ok; /* the HN's continuation for this registration verified */
++} p3;
++
++static double now_us(void)
++{
++  struct timespec t;
++  clock_gettime(CLOCK_MONOTONIC, &t);
++  return t.tv_sec * 1e6 + t.tv_nsec / 1e3;
++}
++
++static const char *state_path(void)
++{
++  const char *p = getenv("PQRAKA_STATE");
++  return p ? p : "pqraka_ue.state";
++}
++
++static pqraka_cfg_t cfg(void)
++{
++  const char *v = getenv("PQRAKA_VARIANT");
++  pqraka_cfg_t c = {(v && !strcmp(v, "paper")) ? PQRAKA_VARIANT_PAPER
++                    : (v && !strcmp(v, "pp")) ? PQRAKA_VARIANT_PP
++                                              : PQRAKA_VARIANT_FIXED,
++                    PQRAKA_DELTA_MAX_DEFAULT};
++  return c;
++}
++
++/* Non-volatile UE state (Table 2): written before the message leaves the UE. */
++static int load_state(ue_nv_t *nv)
++{
++  FILE *f = fopen(state_path(), "rb");
++  if (!f)
++    return -1;
++  int ok = fread(nv, sizeof(*nv), 1, f) == 1;
++  fclose(f);
++  return ok ? 0 : -1;
++}
++
++static void save_state(const ue_nv_t *nv)
++{
++  char tmp[512];
++  snprintf(tmp, sizeof(tmp), "%s.tmp", state_path());
++  FILE *f = fopen(tmp, "wb");
++  if (!f) {
++    LOG_E(NAS, "[PQRAKA] cannot write %s\n", tmp);
++    return;
++  }
++  fwrite(nv, sizeof(*nv), 1, f);
++  fclose(f);
++  rename(tmp, state_path());
++}
++
++int pqraka_ue_enabled(void)
++{
++  return getenv("PQRAKA_HN_PK") != NULL;
++}
++
++int pqraka_ue_build_scheme_output(const uicc_t *uicc, uint8_t *scheme_id, const uint8_t **out, uint16_t *out_len)
++{
++  pqraka_cfg_t c = cfg();
++  ue_nv_t nv;
++  pqraka_ue_t *uep = &nv.ue;
++  uint8_t pk[PQRAKA_KEM_PK_LEN], k[PQRAKA_KEY_LEN] = {0}, supi[PQRAKA_SUPI_MAX];
++  size_t len = 0;
++  int rc;
++
++  FILE *f = fopen(getenv("PQRAKA_HN_PK"), "rb");
++  if (!f || fread(pk, 1, sizeof(pk), f) != sizeof(pk)) {
++    LOG_E(NAS, "[PQRAKA] cannot read HN public key %s\n", getenv("PQRAKA_HN_PK"));
++    if (f)
++      fclose(f);
++    return -1;
++  }
++  fclose(f);
++
++  memcpy(k, uicc->key, 16); /* 128-bit Milenage K, zero-extended (same rule as the UDM) */
++  int supi_len = pqraka_imsi_to_tbcd(uicc->imsiStr, supi, sizeof(supi));
++  if (supi_len < 0)
++    return -1;
++
++  int have = load_state(&nv) == 0 && uep->supi_len == (size_t)supi_len && !memcmp(uep->supi, supi, supi_len)
++             && !memcmp(uep->pk_hn, pk, sizeof(pk));
++  if (!have) {
++    memset(&nv, 0, sizeof(nv));
++    pqraka_ue_init(uep, supi, supi_len, k, pk);
++  }
++
++  /* Phase 1 when: no chain yet; the network rejected the last attach (cache miss);
++     or (fixed variant) the last bootstrap was never confirmed by the HN. */
++  const char *force = getenv("PQRAKA_FORCE_BOOT");
++  int boot = !uep->has_msk || nv.need_boot || uep->boot_pending || (force && *force == '1');
++  double t0 = now_us();
++  rc = boot ? pqraka_ue_bootstrap(&c, uep, scheme_out, &len) : pqraka_ue_ratchet(&c, uep, scheme_out, &len);
++  double us = now_us() - t0;
++  if (rc != PQRAKA_OK) {
++    LOG_E(NAS, "[PQRAKA] SUCI generation failed (%d)\n", rc);
++    return -1;
++  }
++  nv.need_boot = 0;
++  save_state(&nv);
++  p3.active = c.variant == PQRAKA_VARIANT_PP;
++  p3.round = 0;
++  p3.cont_ok = 0;
++
++  *scheme_id = boot ? PQRAKA_SUCI_SCHEME_BOOT : PQRAKA_SUCI_SCHEME_RATCHET;
++  *out = scheme_out;
++  *out_len = (uint16_t)len;
++  LOG_I(NAS, "[PQRAKA] UE phase=%d scheme=%X bytes=%zu us=%.1f idx=%llu gen=%u\n", boot ? 1 : 2, *scheme_id, len, us,
++        (unsigned long long)uep->idx, uep->boot_pending ? uep->gen_pending : uep->gen);
++  return 0;
++}
++
++void pqraka_ue_registration_accepted(const uint8_t *rand16)
++{
++  pqraka_cfg_t c = cfg();
++  ue_nv_t nv;
++  if (!pqraka_ue_enabled() || load_state(&nv) != 0)
++    return;
++  pqraka_ue_confirm_rand(&c, &nv.ue, rand16); /* PP: root from this AKA's RAND */
++  save_state(&nv);
++  LOG_I(NAS, "[PQRAKA] UE registration accepted, chain idx=%llu gen=%u committed\n", (unsigned long long)nv.ue.idx, nv.ue.gen);
++}
++
++void pqraka_ue_registration_rejected(void)
++{
++  ue_nv_t nv;
++  if (!pqraka_ue_enabled() || load_state(&nv) != 0)
++    return;
++  nv.need_boot = 1;
++  save_state(&nv);
++  LOG_W(NAS, "[PQRAKA] UE registration rejected: next attach will use SUCI_boot (Phase 1)\n");
++}
++
++/* ---------------- Phase 3 (PQ-R-AKA++) ---------------- */
++
++int pqraka_ue_phase3_active(void)
++{
++  return pqraka_ue_enabled() && p3.active;
++}
++
++static uint64_t sqn48(const uint8_t s[6])
++{
++  uint64_t v = 0;
++  for (int i = 0; i < 6; i++)
++    v = v << 8 | s[i];
++  return v;
++}
++
++int pqraka_ue_auth_request(const uicc_t *uicc, const uint8_t rand_clear[16], const uint8_t *shielded, int shielded_len,
++                           uint8_t autn_out[16], uint8_t env_out[PQRAKA_UL_CT_LEN],
++                           void (*res_star)(void *ctx, const uint8_t autn16[16], uint8_t res16[16]), void *ctx)
++{
++  pqraka_cfg_t c = cfg();
++  ue_nv_t nv;
++  uint8_t chal[32], pt[PQRAKA_UL_PT_LEN], k[16], opc[16];
++  uint8_t res_tmp[8], ck[16], ik[16], ak[6], sqn[6], xmac[8], amf[2];
++  double t0 = now_us();
++  int rc;
++  const char *outcome;
++
++  if (shielded_len != PQRAKA_CH_CT_LEN || load_state(&nv) != 0)
++    return -1;
++  if ((rc = pqraka_ue_unshield_challenge(&c, &nv.ue, shielded, chal)) != PQRAKA_OK) {
++    LOG_E(NAS, "[PQRAKA] UE phase=3 shielded challenge does not open (%d)\n", rc);
++    return -1;
++  }
++  if (memcmp(chal, rand_clear, 16)) {
++    LOG_E(NAS, "[PQRAKA] UE phase=3 RAND in clear differs from the shielded one\n");
++    return -1;
++  }
++  memcpy(autn_out, chal + 16, 16);
++  memcpy(k, uicc->key, 16);
++  memcpy(opc, uicc->opc, 16);
++
++  /* USIM checks (TS 33.102 6.3.3): MAC, then SQN freshness */
++  f2345(k, chal, res_tmp, ck, ik, ak, opc);
++  for (int i = 0; i < 6; i++)
++    sqn[i] = autn_out[i] ^ ak[i];
++  memcpy(amf, autn_out + 6, 2);
++  f1(k, chal, sqn, amf, xmac, opc);
++  const char *force = p3.round == 0 ? getenv("PQRAKA_FORCE_FAIL") : NULL;
++
++  if (memcmp(xmac, autn_out + 8, 8) || (force && !strcmp(force, "mac"))) {
++    pqraka_ue_macfail_payload(&c, &nv.ue, chal, pt);
++    outcome = "mac_fail";
++  } else if (sqn48(sqn) <= sqn48(nv.sqn_ms) || (force && !strcmp(force, "sync"))) {
++    /* AUTS = (SQN_MS xor AK*) || MAC-S, with AMF* = 0 (TS 33.102 6.3.3) */
++    uint8_t aks[6], macs[8], amfs[2] = {0, 0}, sqn_ms[6];
++    if (sqn48(sqn) > sqn48(nv.sqn_ms))
++      memcpy(nv.sqn_ms, sqn, 6); /* forced: report the SQN just seen */
++    memcpy(sqn_ms, nv.sqn_ms, 6);
++    f5star(k, chal, aks, opc);
++    f1star(k, chal, sqn_ms, amfs, macs, opc);
++    memset(pt, 0, sizeof(pt));
++    pt[0] = PQRAKA_OUT_SYNC_FAIL;
++    for (int i = 0; i < 6; i++)
++      pt[1 + i] = sqn_ms[i] ^ aks[i];
++    memcpy(pt + 7, macs, 8);
++    outcome = "sync_fail";
++  } else {
++    uint8_t res16[16];
++    memcpy(nv.sqn_ms, sqn, 6);
++    res_star(ctx, autn_out, res16);
++    pqraka_ue_success_payload(&c, &nv.ue, chal, res16, pt);
++    outcome = "success";
++  }
++  rc = pqraka_ue_shield_ul(&c, &nv.ue, p3.round, chal, pt, env_out);
++  save_state(&nv);
++  memcpy(p3.chal, chal, 32);
++  p3.cont_ok = 0;
++  LOG_I(NAS, "[PQRAKA] UE phase=3 round=%d outcome=%s chal_bytes=%d ul_bytes=%d us=%.1f\n", p3.round, outcome,
++        shielded_len, PQRAKA_UL_CT_LEN, now_us() - t0);
++  p3.round++;
++  return rc == PQRAKA_OK ? 0 : -1;
++}
++
++int pqraka_ue_auth_result(const uint8_t *cont, int cont_len)
++{
++  pqraka_cfg_t c = cfg();
++  ue_nv_t nv;
++  uint8_t pt[PQRAKA_DL_PT_LEN];
++  double t0 = now_us();
++  int rc;
++
++  if (!pqraka_ue_phase3_active() || cont_len != PQRAKA_DL_CT_LEN || p3.round == 0 || load_state(&nv) != 0)
++    return -1;
++  rc = pqraka_ue_unshield_dl(&c, &nv.ue, p3.round - 1, p3.chal, cont, pt);
++  if (!rc)
++    rc = pqraka_ue_check_conf(&c, &nv.ue, p3.chal, pt);
++  if (rc) {
++    LOG_E(NAS, "[PQRAKA] UE phase=3 continuation rejected (%d): HN not authenticated\n", rc);
++    return -1;
++  }
++  pqraka_ue_confirm_rand(&c, &nv.ue, p3.chal); /* R1: commit the epoch root now */
++  p3.cont_ok = 1;
++  save_state(&nv);
++  LOG_I(NAS, "[PQRAKA] UE phase=3 continuation ok dl_bytes=%d us=%.1f, chain idx=%llu committed\n", cont_len,
++        now_us() - t0, (unsigned long long)nv.ue.idx);
++  return 0;
++}
++
++/* The UE accepts the network only after a valid continuation (spec, Phase 3):
++   in a PQ-R-AKA++ registration, Security Mode is refused until then. */
++int pqraka_ue_hn_confirmed(void)
++{
++  return !pqraka_ue_phase3_active() || p3.cont_ok;
++}
++
++void pqraka_ue_trace(const char *ev)
++{
++  struct timespec t;
++  clock_gettime(CLOCK_REALTIME, &t);
++  LOG_I(NAS, "[PQT] ev=%s t=%ld.%06ld\n", ev, (long)t.tv_sec, t.tv_nsec / 1000);
++}
++
++/* ---------------- ECIES Profile A SUCI (baseline, TS 33.501 C.3.4.1) ---------------- */
++
++int pqraka_ue_ecies_a_enabled(void)
++{
++  return getenv("PQRAKA_ECIES_A_PK") != NULL;
++}
++
++/* scheme output = ephemeral X25519 public key (32) || AES-128-CTR(MSIN BCD) || HMAC-SHA-256 tag (8) */
++int pqraka_ue_build_ecies_a(const char *msin_digits, const uint8_t **out, uint16_t *out_len)
++{
++  static uint8_t buf[64];
++  uint8_t hn_pub[32], z[32], kd[64], pt[8], eph_pub[32], mac[32];
++  size_t zl = sizeof(z), pl = sizeof(eph_pub), ml = sizeof(mac), n = 0;
++  double t0 = now_us();
++  FILE *f = fopen(getenv("PQRAKA_ECIES_A_PK"), "rb");
++  if (!f || fread(hn_pub, 1, 32, f) != 32) {
++    LOG_E(NAS, "[PQRAKA] cannot read ECIES Profile A HN public key\n");
++    if (f)
++      fclose(f);
++    return -1;
++  }
++  fclose(f);
++  /* MSIN in BCD, low nibble first (same packing as the null-scheme output) */
++  for (size_t i = 0; msin_digits[i]; i += 2) {
++    uint8_t lo = msin_digits[i] - '0', hi = msin_digits[i + 1] ? msin_digits[i + 1] - '0' : 0xf;
++    pt[n++] = (uint8_t)(hi << 4 | lo);
++    if (!msin_digits[i + 1])
++      break;
++  }
++  EVP_PKEY *eph = NULL, *peer = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL, hn_pub, 32);
++  EVP_PKEY_CTX *kg = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
++  EVP_PKEY_keygen_init(kg);
++  EVP_PKEY_keygen(kg, &eph);
++  EVP_PKEY_CTX *dx = EVP_PKEY_CTX_new(eph, NULL);
++  EVP_PKEY_derive_init(dx);
++  EVP_PKEY_derive_set_peer(dx, peer);
++  EVP_PKEY_derive(dx, z, &zl);
++  EVP_PKEY_get_raw_public_key(eph, eph_pub, &pl);
++  /* ANSI X9.63 KDF (SHA-256), SharedInfo = ephemeral public key: EncK(16) || ICB(16) || MacK(32) */
++  EVP_KDF *kdf = EVP_KDF_fetch(NULL, "X963KDF", NULL);
++  EVP_KDF_CTX *kc = EVP_KDF_CTX_new(kdf);
++  OSSL_PARAM kp[] = {OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, "SHA256", 0),
++                     OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, z, zl),
++                     OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, eph_pub, pl), OSSL_PARAM_construct_end()};
++  EVP_KDF_derive(kc, kd, sizeof(kd), kp);
++  EVP_KDF_CTX_free(kc);
++  EVP_KDF_free(kdf);
++  memcpy(buf, eph_pub, 32);
++  EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
++  int l;
++  EVP_EncryptInit_ex(c, EVP_aes_128_ctr(), NULL, kd, kd + 16);
++  EVP_EncryptUpdate(c, buf + 32, &l, pt, (int)n);
++  EVP_CIPHER_CTX_free(c);
++  EVP_MAC *m = EVP_MAC_fetch(NULL, "HMAC", NULL);
++  EVP_MAC_CTX *mc = EVP_MAC_CTX_new(m);
++  OSSL_PARAM mp[] = {OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, "SHA256", 0), OSSL_PARAM_construct_end()};
++  EVP_MAC_init(mc, kd + 32, 32, mp);
++  EVP_MAC_update(mc, buf + 32, n);
++  EVP_MAC_final(mc, mac, &ml, sizeof(mac));
++  EVP_MAC_CTX_free(mc);
++  EVP_MAC_free(m);
++  memcpy(buf + 32 + n, mac, 8);
++  EVP_PKEY_CTX_free(dx);
++  EVP_PKEY_CTX_free(kg);
++  EVP_PKEY_free(eph);
++  EVP_PKEY_free(peer);
++  *out = buf;
++  *out_len = (uint16_t)(32 + n + 8);
++  LOG_I(NAS, "[PQRAKA] UE phase=A scheme=1 bytes=%u us=%.1f\n", *out_len, now_us() - t0);
++  return 0;
++}
++
++void pqraka_ue_fs_hook(const uint8_t rand16[16], uint8_t kausf[32])
++{
++  pqraka_cfg_t c = cfg();
++  ue_nv_t nv;
++  if (!pqraka_ue_phase3_active() || load_state(&nv) != 0)
++    return;
++  if (pqraka_ue_fs_kausf(&c, &nv.ue, rand16, kausf) == PQRAKA_OK)
++    LOG_I(NAS, "[PQRAKA] UE phase=3 fs-binding applied\n");
++}
+diff --git a/openair3/NAS/NR_UE/pqraka_ue.h b/openair3/NAS/NR_UE/pqraka_ue.h
+new file mode 100644
+index 0000000000..66d7c69434
+--- /dev/null
++++ b/openair3/NAS/NR_UE/pqraka_ue.h
+@@ -0,0 +1,40 @@
++/*
++ * pqraka_ue.h - PQ-R-AKA+ SUCI generation for the OAI nrUE (testbed patch).
++ */
++#ifndef PQRAKA_UE_H
++#define PQRAKA_UE_H
++
++#include <stdint.h>
++
++#include "openair3/UICC/usim_interface.h"
++
++/* 1 when PQRAKA_HN_PK is set. */
++int pqraka_ue_enabled(void);
++/* Builds SUCI_boot or SUCI_ratchet; *out stays valid until the next call. */
++int pqraka_ue_build_scheme_output(const uicc_t *uicc, uint8_t *scheme_id, const uint8_t **out, uint16_t *out_len);
++/* Phase 3 succeeded (Registration Accept received): commit pending UE state. */
++void pqraka_ue_registration_accepted(const uint8_t *rand16);
++/* Registration Reject (e.g. UDM cache miss): force Phase 1 on the next attach. */
++void pqraka_ue_registration_rejected(void);
++
++/* ECIES Profile A SUCI baseline: enabled when PQRAKA_ECIES_A_PK names the HN's raw X25519 key. */
++int pqraka_ue_ecies_a_enabled(void);
++int pqraka_ue_build_ecies_a(const char *msin_digits, const uint8_t **out, uint16_t *out_len);
++/* v3 FS-binding of K_AUSF for a PP session (no-op otherwise). */
++void pqraka_ue_fs_hook(const uint8_t rand16[16], uint8_t kausf[32]);
++/* Testbed timing: logs "[PQT] ev=<ev> t=<CLOCK_REALTIME s.us>". */
++void pqraka_ue_trace(const char *ev);
++/* PQ-R-AKA++ Phase 3 runs for the current registration. */
++int pqraka_ue_phase3_active(void);
++/* AUTHENTICATION REQUEST with a shielded challenge: recovers AUTN (for the key
++ * derivation), runs the USIM checks and builds the 33-byte UL envelope. res_star
++ * computes RES* for the recovered AUTN. Returns 0 on success. */
++int pqraka_ue_auth_request(const uicc_t *uicc, const uint8_t rand_clear[16], const uint8_t *shielded, int shielded_len,
++                           uint8_t autn_out[16], uint8_t env_out[33],
++                           void (*res_star)(void *ctx, const uint8_t autn16[16], uint8_t res16[16]), void *ctx);
++/* AUTHENTICATION RESULT: verify the 49-byte continuation and commit. 0 if valid. */
++int pqraka_ue_auth_result(const uint8_t *cont, int cont_len);
++/* 1 unless this is a PQ-R-AKA++ registration whose continuation has not verified */
++int pqraka_ue_hn_confirmed(void);
++
++#endif
