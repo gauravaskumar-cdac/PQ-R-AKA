@@ -8,10 +8,6 @@ first attach pays a KEM exchange.
 The code and models use the identifier `pqraka`; that is this design, called PQ-R-AKA in the
 paper.
 
-This is a **trimmed artifact**: enough to rebuild the library, re-run the formal models, and
-re-derive the headline numbers from a representative sample of the raw logs, without the full
-multi-hundred-megabyte sweep of every experimental run. Paths in logs are rewritten to `$HOME`
-for privacy.
 
 ## Layout
 
